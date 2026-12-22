@@ -1,3 +1,40 @@
+; The installer in Bob's colours, and a last page that also offers the website.
+; The pictures come from scripts/make-installer-art.py.
+!define MUI_BGCOLOR "1D1A2E"
+!define MUI_TEXTCOLOR "F4EFE6"
+!define MUI_INSTFILESPAGE_COLORS "FFCB47 1D1A2E"
+!define MUI_DIRECTORYPAGE_BGCOLOR "2A2640"
+!define MUI_DIRECTORYPAGE_TEXTCOLOR "F4EFE6"
+
+!macro customFinishPage
+  Function StartApp
+    ${if} ${isUpdated}
+      StrCpy $1 "--updated"
+    ${else}
+      StrCpy $1 ""
+    ${endif}
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
+  FunctionEnd
+  Function OpenWebsite
+    ExecShell "open" "https://abanoubnasser.com/"
+  FunctionEnd
+  ; Themed check boxes ignore the text colour and would be black on dark, so switch their theme off.
+  Function FinishShow
+    System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
+    System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.ShowReadme, w " ", w " ")'
+  FunctionEnd
+  !define MUI_FINISHPAGE_TITLE "They're moving in"
+  !define MUI_FINISHPAGE_TEXT "Next, pick Bob or Noga and tell them your name.$\r$\n$\r$\nI'm Abanoub Nasser, and I made them. There are more free tools on my website, along with my design work."
+  !define MUI_FINISHPAGE_RUN
+  !define MUI_FINISHPAGE_RUN_TEXT "Start Bob & Noga"
+  !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
+  !define MUI_FINISHPAGE_SHOWREADME
+  !define MUI_FINISHPAGE_SHOWREADME_TEXT "Visit abanoubnasser.com"
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION "OpenWebsite"
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
+  !insertmacro MUI_PAGE_FINISH
+!macroend
+
 ; Extra uninstall steps for Bob & Noga. The app makes its own shortcuts (named after the assistant you picked)
 ; and writes their paths to %APPDATA%\BobNoga\shortcuts.txt (UTF-16). Only those are deleted here, so a
 ; "Bob.lnk" that something else made (e.g. Bob running from the project folder) is never touched.
