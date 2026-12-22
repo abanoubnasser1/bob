@@ -1,0 +1,51 @@
+name: release
+# Pushing a tag such as v0.1.4 builds the installer, tries it, and publishes it as a release.
+# Running it by hand does everything except publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Read the version
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$v" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $v"; exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run dist -- --publish never
+      - name: Install it, run it, remove it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = "$env:LOCALAPPDATA\Programs\bob"
+          $p = Start-Process "dist\Bob-Noga-Setup-$env:VERSION.exe" "/S" -PassThru -Wait
+          if ($p.ExitCode) { throw "setup failed: $($p.ExitCode)" }
+          $exe = "$dir\Bob & Noga.exe"
+          if (-not (Test-Path $exe)) { throw "program missing" }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { throw "Bob closed by himself: $($app.ExitCode)" }
+          Get-Process "Bob & Noga" | Stop-Process -Force
+          Start-Sleep 3
+          Start-Process "$dir\Uninstall Bob & Noga.exe" "/S" -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
+          if (Test-Path $exe) { throw "uninstall left the program behind" }
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/Bob-Noga-Setup-"$VERSION".exe --repo "$GITHUB_REPOSITORY" --title "Bob & Noga $VERSION" --notes-file .github/release-notes.md

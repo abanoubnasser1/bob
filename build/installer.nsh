@@ -1,10 +1,24 @@
 ; The installer in Bob's colours, and a last page that also offers the website.
 ; The pictures come from scripts/make-installer-art.py.
+!include "WinMessages.nsh"
 !define MUI_BGCOLOR "1D1A2E"
 !define MUI_TEXTCOLOR "F4EFE6"
 !define MUI_INSTFILESPAGE_COLORS "FFCB47 1D1A2E"
 !define MUI_DIRECTORYPAGE_BGCOLOR "2A2640"
 !define MUI_DIRECTORYPAGE_TEXTCOLOR "F4EFE6"
+
+; Windows reads a single "&" in this small line as a shortcut key, so write it again with "&&".
+!ifndef BUILD_UNINSTALLER
+  !define MUI_CUSTOMFUNCTION_GUIINIT ShowBrandingText
+  Function ShowBrandingText
+    Push $0
+    GetDlgItem $0 $HWNDPARENT 1028
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:Bob && Noga ${VERSION} "
+    GetDlgItem $0 $HWNDPARENT 1256
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:Bob && Noga ${VERSION} "
+    Pop $0
+  FunctionEnd
+!endif
 
 !macro customFinishPage
   Function StartApp
@@ -18,21 +32,21 @@
   Function OpenWebsite
     ExecShell "open" "https://abanoubnasser.com/"
   FunctionEnd
-  ; Themed check boxes ignore the text colour and would be black on dark, so switch their theme off.
-  Function FinishShow
-    System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
-    System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.ShowReadme, w " ", w " ")'
-  FunctionEnd
   !define MUI_FINISHPAGE_TITLE "They're moving in"
   !define MUI_FINISHPAGE_TEXT "Next, pick Bob or Noga and tell them your name.$\r$\n$\r$\nI'm Abanoub Nasser, and I made them. There are more free tools on my website, along with my design work."
   !define MUI_FINISHPAGE_RUN
-  !define MUI_FINISHPAGE_RUN_TEXT "Start Bob & Noga"
+  !define MUI_FINISHPAGE_RUN_TEXT "Start Bob && Noga"
   !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
   !define MUI_FINISHPAGE_SHOWREADME
   !define MUI_FINISHPAGE_SHOWREADME_TEXT "Visit abanoubnasser.com"
   !define MUI_FINISHPAGE_SHOWREADME_FUNCTION "OpenWebsite"
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
   !insertmacro MUI_PAGE_FINISH
+  ; Themed check boxes ignore the text colour and would be black on dark, so switch their theme off.
+  Function FinishShow
+    System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
+    System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.ShowReadme, w " ", w " ")'
+  FunctionEnd
 !macroend
 
 ; Extra uninstall steps for Bob & Noga. The app makes its own shortcuts (named after the assistant you picked)
