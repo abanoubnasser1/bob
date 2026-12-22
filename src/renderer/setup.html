@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <title>Bob & Noga - setup</title>
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <header class="drag">
+    <div class="brand"><canvas id="mini" width="64" height="64"></canvas><span id="brand">بوب &amp; نوجا</span></div>
+    <div class="dots" id="dots"></div>
+    <button class="x nodrag" id="close" title="اقفل">✕</button>
+  </header>
+
+  <main>
+    <!-- 1. who -->
+    <section class="step" data-step="who">
+      <h1>أهلاً! 👋 تحب مين يبقى معاك على الديسكتوب؟</h1>
+      <p class="lead">اختار المساعد بتاعك. تقدر تغيّره بعدين من أيقونته اللي جنب الساعة.</p>
+      <div class="pick">
+        <button class="card" data-persona="bob">
+          <canvas width="160" height="200"></canvas>
+          <b>بوب</b><small>ولد · صوت رجالي · بيته بني دافي وكلبه جولدن</small>
+        </button>
+        <button class="card" data-persona="noga">
+          <canvas width="160" height="200"></canvas>
+          <b>نوجا</b><small>بنت · صوت بناتي · بيتها بينك هادي وكلبتها بيضا</small>
+        </button>
+      </div>
+    </section>
+
+    <!-- 2. you -->
+    <section class="step" data-step="you">
+      <h1 data-t="you-title"></h1>
+      <label>اسمك <input id="name" maxlength="30" placeholder="مثلاً: أحمد" /></label>
+      <div class="row">
+        <span class="lbl" data-t="you-gender"></span>
+        <div class="seg" id="gender"><button data-v="m">ولد</button><button data-v="f">بنت</button></div>
+      </div>
+      <label>مدينتك <small>(للطقس)</small> <input id="city" maxlength="40" placeholder="Cairo" /></label>
+    </section>
+
+    <!-- 3. keys -->
+    <section class="step" data-step="keys">
+      <h1>🔑 مفتاح الذكاء</h1>
+      <p class="lead" data-t="keys-lead"></p>
+      <label>مفتاح Gemini <small>(ببلاش)</small>
+        <div class="with-btn"><input id="gemini" type="password" autocomplete="off" spellcheck="false" placeholder="AIza..." /><button class="ghost" id="test">جرّب</button></div>
+      </label>
+      <div class="hint">مش معاك؟ <a data-url="https://aistudio.google.com/apikey">اعمل واحد من Google AI Studio</a> (دقيقة واحدة بحساب جوجل) <span id="test-out"></span></div>
+      <details>
+        <summary>مفتاح Claude <small>(اختياري - مخ أذكى للأوامر)</small></summary>
+        <input id="claude" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." />
+        <div class="hint"><a data-url="https://console.anthropic.com/settings/keys">من console.anthropic.com</a></div>
+      </details>
+    </section>
+
+    <!-- 4. mail -->
+    <section class="step" data-step="mail">
+      <h1>📧 الإيميل <small>(اختياري)</small></h1>
+      <p class="lead" data-t="mail-lead"></p>
+      <label>Gmail <input id="gmail" type="email" dir="ltr" placeholder="name@gmail.com" /></label>
+      <label>App Password <input id="gmailPass" type="password" dir="ltr" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx" /></label>
+      <div class="hint">مش الباسورد العادي: <a data-url="https://myaccount.google.com/apppasswords">اعمل App Password من هنا</a> (لازم التحقق بخطوتين يكون شغال)</div>
+      <details id="other-box">
+        <summary>إيميل تاني (شغل / دومين) بـ IMAP</summary>
+        <div class="grid2">
+          <label>السيرفر <input id="oHost" dir="ltr" placeholder="imap.example.com" /></label>
+          <label>الإيميل <input id="oUser" dir="ltr" placeholder="me@example.com" /></label>
+          <label>الباسورد <input id="oPass" type="password" dir="ltr" autocomplete="off" /></label>
+        </div>
+      </details>
+    </section>
+
+    <!-- 5. last touches -->
+    <section class="step" data-step="extras">
+      <h1 data-t="extras-title"></h1>
+      <div id="loves-box">
+        <p class="lead" data-t="loves-lead"></p>
+        <div class="teams" id="loves"></div>
+        <label class="chk plants"><input type="checkbox" id="plants" checked /> <span data-t="plants"></span></label>
+      </div>
+      <div id="teams-box">
+        <p class="lead" data-t="teams-lead"></p>
+        <div class="teams" id="teams"></div>
+      </div>
+      <details id="teams-more"><summary>⚽ ماتشات كورة كمان؟ (اختياري)</summary><div class="teams" id="teams-girl"></div></details>
+      <div class="checks">
+        <label class="chk"><input type="checkbox" id="autostart" checked /> <span data-t="autostart"></span></label>
+        <label class="chk"><input type="checkbox" id="house" checked /> <span data-t="house"></span></label>
+        <label class="chk"><input type="checkbox" id="desktop" checked /> أيقونة على الديسكتوب</label>
+      </div>
+    </section>
+
+    <!-- 6. done -->
+    <section class="step" data-step="done">
+      <canvas id="hero" width="200" height="240"></canvas>
+      <h1 data-t="done-title"></h1>
+      <p class="lead" data-t="done-lead"></p>
+    </section>
+  </main>
+
+  <footer>
+    <button class="ghost" id="back">رجوع</button>
+    <span id="err"></span>
+    <button class="primary" id="next">يلا</button>
+  </footer>
+
+  <script src="sprite.js"></script>
+  <script src="setup.js"></script>
+</body>
+</html>

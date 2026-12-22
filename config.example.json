@@ -1,0 +1,114 @@
+{
+  "_note": "نسخة مثال. أول تشغيل بيعمل منها config.json وانت بتعدل هناك. config.json مش بيترفع على git.",
+
+  "owner": { "name": "", "gender": "m", "city": "Cairo", "timezone": "Africa/Cairo" },
+  "persona": "bob",
+
+  "appearance": {
+    "_note": "شكل بوب: نضارة، شنب ودقن خفيفة، بليزر بيج وقميص أبيض وبنطلون بني (نوجا شكلها في src/main/persona.js)",
+    "skin": "#d6a27a",
+    "skinShade": "#b98260",
+    "hair": "#241812",
+    "beard": "#241812",
+    "stubble": "#9c7258",
+    "hasBeard": true,
+    "hasMustache": true,
+    "hasGlasses": true,
+    "glasses": "#5a5a5a",
+    "outfit": "blazer",
+    "shirt": "#d8c39a",
+    "shirtShade": "#bba67c",
+    "inner": "#f7f7f7",
+    "pants": "#6e4a2c",
+    "shoes": "#3b2a20",
+    "scale": 4
+  },
+
+  "anthropic": {
+    "_note": "مفتاح Claude API من console.anthropic.com (شوف الشرح في الرد)",
+    "apiKey": "",
+    "model": "claude-opus-5-5"
+  },
+
+  "gemini": { "_note": "مفتاح ببلاش من aistudio.google.com/apikey - للكلام بالصوت", "apiKey": "" },
+  "voice": { "_note": "الكلام مع بوب: Ctrl+Shift+Space أو زرار المايك. bargeIn=true تقدر تقاطعه وهو بيتكلم (مع سماعات بس)", "model": "gemini-4-live", "voiceName": "Puck", "hotkey": "Control+Shift+Space", "idleSeconds": 25, "bargeIn": false },
+  "search": { "_note": "المصدر الافتراضي لما تدوس على بوب: gemini | google | chatgpt | claude | perplexity | youtube | bob", "default": "gemini", "answerModel": "gemini-3.5-flash-lite", "grounding": false, "esPath": "" },
+  "house": { "_note": "بيت بوب: بيبقى خلفية الويندوز، وبوب بيدخله لما تكون على الديسكتوب ومفيش برامج مفتوحة. ignoreApps = برامج متتحسبش مفتوحة (اسم البروسيس زي Cloudflare WARP)", "on": true, "ignoreApps": [] },
+
+  "football": {
+    "teams": [
+      { "key": "barca", "name": "برشلونة", "espnId": "83", "sportsDbId": "133739", "short": "BAR",
+        "jersey": { "type": "stripes", "colors": ["#004d98", "#a50044"], "trim": "#edbb00" },
+        "newsQuery": "برشلونة" },
+      { "key": "ahly", "name": "الأهلي", "espnId": "10207", "sportsDbId": "138995", "short": "AHL",
+        "jersey": { "type": "solid", "colors": ["#c8102e"], "trim": "#ffffff" },
+        "newsQuery": "النادي الأهلي" },
+      { "key": "egypt", "name": "منتخب مصر", "espnId": "2620", "sportsDbId": "", "short": "EGY",
+        "jersey": { "type": "solid", "colors": ["#ce1126"], "trim": "#000000" },
+        "newsQuery": "\"منتخب مصر\" (الفراعنة OR حسام حسن OR صلاح)" }
+    ],
+    "newsPerTeam": 2
+  },
+
+  "news": { "techCount": 2, "generalCount": 1, "lang": "ar", "country": "EG" },
+
+  "email": {
+    "_note": "pass = App Password للجيميل، وباسورد الإيميل نفسه لأي إيميل تاني بـ IMAP. trashFolder بيتعرف لوحده.",
+    "autoClean": false,
+    "accounts": [
+      { "label": "Gmail", "host": "imap.gmail.com", "port": 993, "user": "", "pass": "" },
+      { "label": "Work", "host": "", "port": 993, "user": "", "pass": "" }
+    ]
+  },
+
+  "spotify": {
+    "clientId": "",
+    "defaultQuery": "Arabic hits playlist"
+  },
+
+  "youtube": {
+    "_note": "بحث يوتيوب ميوزيك: console.cloud.google.com -> مشروع جديد -> Enable 'YouTube Data API v3' -> Credentials -> Create API key (وقفله على YouTube Data API v3 بس)",
+    "apiKey": ""
+  },
+
+  "soundcloud": {
+    "_note": "بحث ساوند كلاود: soundcloud.com/you/apps -> Register a new app -> انسخ Client ID و Client Secret",
+    "clientId": "",
+    "clientSecret": ""
+  },
+
+  "gaming": {
+    "_note": "لما تفتح لعبة: بوب بيقفل كل البرامج اللي شغالة في الخلفية/التراي ماعدا keepApps والحاجات الأساسية (ويندوز، درايفرات، لانشرات الألعاب، الماوس/الكيبورد، الأنتي فيرس). البرامج اللي ليها شباك مفتوح مش بتتقفل عشان متضيعش شغلك، إلا لو اسمها في closeApps.",
+    "keepApps": ["Discord", "Cloudflare", "warp", "chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "Spotify"],
+    "closeApps": ["OneDrive", "Teams", "ms-teams", "PhoneExperienceHost"],
+    "relaunchAfter": true,
+    "muteNotifications": true,
+    "lowerPriority": ["Discord", "chrome", "msedge", "firefox", "opera", "brave"],
+    "extraGames": [],
+    "highPerformancePower": true,
+    "restoreOnExit": true
+  },
+
+  "freeGames": { "checkEveryHours": 6, "platforms": ["epic", "steam"] },
+
+  "water": { "on": true, "everyMinutes": 45 },
+  "focus": {
+    "_note": "وضع التركيز: دقايق التركيز / البريك / البريك الطويل (كل 4 جلسات)، والمواقع اللي بوب بيزعق لو فتحتها",
+    "focus": 25, "short": 5, "long": 15,
+    "blockList": ["YouTube", "Facebook", "TikTok", "Instagram", "Netflix", "Shahid", "Reddit", "Twitch"]
+  },
+
+  "_subscriptions_note": "price = السعر، currency = USD أو EGP، cycle = monthly أو yearly، renews = أي تاريخ تجديد (YYYY-MM-DD) وبوب بيحسب اللي بعده. بيفكرك قبل التجديد بـ subscriptionsRemindDays يوم",
+  "subscriptionsRemindDays": 3,
+  "subscriptions": [
+    { "name": "Spotify", "icon": "🎧", "price": null, "currency": "EGP", "cycle": "monthly", "renews": null, "url": "https://www.spotify.com/account/subscription/" },
+    { "name": "Claude", "icon": "🤖", "price": null, "currency": "USD", "cycle": "monthly", "renews": null, "url": "https://claude.ai/settings/billing" }
+  ],
+  "weeklyRecapDay": 5,
+
+  "behaviour": {
+    "walkSpeed": 1.2,
+    "briefingOnStartup": true,
+    "language": "ar-EG"
+  }
+}

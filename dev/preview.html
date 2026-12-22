@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- Dev preview: renders Bob in a normal browser with a fake `window.bob` API.
+     Uses the real src/renderer/index.html markup. Open with
+     ?mode=coffee | match | ahly | music[&mood=happy|sad|calm|romantic|energetic|religious] | panel | player -->
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>Bob preview</title>
+  <link rel="stylesheet" href="../src/renderer/style.css" />
+  <style>html, body { background: linear-gradient(#3a6ea5, #1b3555) !important; }</style>
+</head>
+<body>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const mode = q.get('mode') || 'coffee', mood = q.get('mood');
+    const listeners = {};
+    const fakePlayer = { state: 'ok', playing: true, title: 'Tamally Maak', artist: 'Amr Diab', art: null, progress: 60000, duration: 250000, volume: 60, canVolume: true, id: 't1', shuffle: false, repeat: 'off' };
+    window.playerLog = [];
+    const H = 3600000;
+    const fakeNotes = [
+      { id: 'a', color: '#fff3a3', text: 'أكلم المهندس بخصوص العرض\nقبل الخميس', at: Date.now() - 20 * 60000, open: true, pinned: true },
+      { id: 'b', color: '#ffc9de', text: 'باسورد الواي فاي الجديد عند ماما', at: Date.now() - 26 * H, open: false },
+      { id: 'c', color: '#bfe3ff', text: '', at: Date.now() - 5 * 24 * H, open: false },
+    ];
+    const fakeSettings = { briefingOnStartup: true, waterOn: true, waterEvery: 45, mailNotify: true, gamesNotify: true, autoGaming: true, focusMinutes: 25, searchSource: 'gemini', spotify: false, briefingVoice: true };
+    window.bob = {
+      config: async () => {
+        const c = await fetch('../config.json').then((r) => r.json()).catch(() => ({}));
+        if (q.get('persona') === 'noga') { // the real persona file, loaded as plain JS
+          const m = { exports: {} }; new Function('module', await fetch('../src/main/persona.js').then((r) => r.text()))(m);
+          const p = m.exports.PERSONAS.noga;
+          return { persona: { id: p.id, name: p.name, female: true }, appearance: p.appearance, search: c.search, behaviour: { walkSpeed: 1.2 }, teams: [] };
+        }
+        return { appearance: c.appearance, search: c.search, behaviour: { walkSpeed: 1.2 }, teams: [] };
+      },
+      ask: async (t) => `رد تجريبي على: ${t}`, action: async (a) => { window.lastAction = a; if (a.id === 'clip') return [{ kind: 'answer', text: 'ترجمة تجريبية للنص', sub: '📋 ترجم', actions: [{ id: 'copy', input: { text: 'x' }, label: 'انسخ' }] }]; if (a.id === 'draft_reply' && a.input.ask) return [{ text: '✍️ أكتب رد على سارة بأنهي أسلوب؟', sub: 'Project timeline', actions: ['رسمي', 'ودي', 'مختصر'].map((st) => ({ id: 'draft_reply', input: { style: st }, label: st })) }]; return 'تمام'; }, briefing: async () => [{ text: 'صباح الفل' }],
+      player: async (cmd, value) => {
+        if (cmd) playerLog.push([cmd, value]);
+        if (cmd === 'toggle') fakePlayer.playing = !fakePlayer.playing;
+        if (cmd === 'volume') fakePlayer.volume = value;
+        if (cmd === 'shuffle') fakePlayer.shuffle = value;
+        if (cmd === 'repeat') fakePlayer.repeat = { off: 'context', context: 'track', track: 'off' }[fakePlayer.repeat];
+        return { ...fakePlayer, error: cmd === 'previous' ? 'مفيش أغنية قبلها' : null };
+      },
+      notes: async (cmd, id) => {
+        if (cmd === 'new') fakeNotes.unshift({ id: 'n' + Date.now(), color: '#c8f0c2', text: '', at: Date.now(), open: true });
+        if (cmd === 'show' || cmd === 'hide') fakeNotes.find((n) => n.id === id).open = cmd === 'show';
+        if (cmd === 'showAll' || cmd === 'hideAll') fakeNotes.forEach((n) => (n.open = cmd === 'showAll'));
+        if (cmd === 'delete') fakeNotes.splice(fakeNotes.findIndex((n) => n.id === id), 1);
+        return fakeNotes.map((n) => ({ ...n }));
+      },
+      // 1.5 s test tone instead of Gemini TTS
+      speakText: async (t) => { (window.__lines = window.__lines || []).push(t); return window.bob.speakBriefing(); },
+      speakBriefing: async () => { const n = 24000 * 6, a = new Int16Array(n); for (let i = 0; i < n; i++) a[i] = Math.sin(i / 8) * 12000 * (0.5 + 0.5 * Math.sin(i / 3000)); let b = ''; const u = new Uint8Array(a.buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); window.__spoke = (window.__spoke || 0) + 1; return { text: 'test', pcm: btoa(b), rate: 24000, segments: [{ page: -1, text: 'يلا بينا' }, { page: 1, text: 'الماتش الجاي الأهلي والزمالك يوم السبت' }, { page: 2, text: 'الأرصاد بتقول إنها هتمطر على السواحل والدلتا' }] }; },
+      settings: async (k, v) => { if (k) fakeSettings[k] = v; return { ...fakeSettings }; },
+      app: (cmd) => { window.lastApp = cmd; },
+      queue: async () => [['Nour El Ain', 'Amr Diab', 248000], ['Leily Nahary', 'Amr Diab', 262000], ['3 Daqat', 'Abu, Yousra', 230000], ['Ana Lebnany', 'Wael Kfoury', 251000]].map(([title, artist, duration]) => ({ title, artist, duration, art: null })),
+      lyrics: async () => ({ found: true, synced: true, lines: ['تملي معاك ولو حتى بعيد عني', 'في قلبي هواك', 'تملي معاك', 'تملي في بالي وفي قلبي ولا بنساك', 'تملي واحشني لو حتى بكون وياك', 'لو غبت ثانية', 'بحس إني لوحدي', '♪'].map((text, i) => ({ t: 48000 + i * 5000, text })) }),
+      search: async (kind) => { const s = await fetch('search-sample.json').then((r) => r.json()); return s[kind] || []; },
+      openItem: async (item) => { window.lastOpenItem = item; return true; },
+      voice: async (cmd) => { window.lastVoice = cmd; return { on: false }; },
+      voiceAudio: () => { window.micChunks = (window.micChunks || 0) + 1; }, voiceEnd: () => {}, voiceDone: () => { window.voiceDone = true; },
+      weather: async () => ({ temp: Number(q.get('temp') || 24), sky: q.get('sky') || 'clear', day: true }),
+      interactive: () => {}, open: (u) => { window.lastOpened = u; }, on: (ch, fn) => (listeners[ch] = fn),
+    };
+
+    (async () => {
+      // pull the real markup (minus its scripts) so the preview never drifts from the app
+      const html = await fetch('../src/renderer/index.html').then((r) => r.text());
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('script').forEach((s) => s.remove());
+      document.body.insertAdjacentHTML('afterbegin', doc.body.innerHTML);
+      for (const src of ['../src/renderer/sprite.js', '../src/renderer/house.js', '../src/renderer/bob.js']) {
+        await new Promise((res) => { const s = document.createElement('script'); s.src = src; s.onload = res; document.body.appendChild(s); });
+      }
+      setTimeout(() => {
+        if (mode === 'match') listeners['bob:match']({ team: { jersey: { type: 'stripes', colors: ['#004d98', '#a50044'], trim: '#edbb00' } }, match: { homeShort: 'BAR', awayShort: 'CEL', homeScore: 2, awayScore: 1, state: 'in', clock: "67'" } });
+        if (mode === 'ahly') listeners['bob:match']({ team: { jersey: { type: 'solid', colors: ['#c8102e'], trim: '#ffffff' } }, match: { homeShort: 'AHL', awayShort: 'ZAM', homeScore: 1, awayScore: 0, state: 'in', clock: "23'" } });
+        if (mode === 'music') { listeners['bob:music']({ playing: true, mood }); return; }
+        if (mode === 'panel') { document.getElementById('panel').classList.remove('hidden'); return; }
+        if (mode === 'player') { document.querySelector('[data-action=player]').click(); return; }
+        listeners['bob:say']({ pages: [
+          { text: 'صباح الفل يا أحمد ☕ تعالى أقولك إيه الجديد' },
+          { text: '⚽ برشلونة: خبر تجريبي', sub: 'Kooora', link: '#' },
+          { text: '🧹 فيه 4 إيميلات ملهاش لازمة', action: { id: 'clean_emails', label: 'امسحهم' } },
+        ], mood: mode === 'coffee' ? 'coffee' : null });
+      }, 300);
+    })();
+  </script>
+</body>
+</html>

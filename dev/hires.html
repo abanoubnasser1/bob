@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Bob & Noga sprite sheet</title>
+<style>body { margin: 0; background: #2b3440; } canvas { image-rendering: pixelated; display: block; }</style></head>
+<body><canvas id="c" width="1290" height="900"></canvas>
+<script src="../src/renderer/sprite.js"></script>
+<script>
+const BOB = { skin: '#d6a27a', skinShade: '#b98260', hair: '#241812', beard: '#241812', stubble: '#9c7258', hasBeard: true, hasMustache: true, hasGlasses: true, glasses: '#5a5a5a', outfit: 'blazer', shirt: '#d8c39a', shirtShade: '#bba67c', inner: '#f7f7f7', pants: '#6e4a2c', shoes: '#3b2a20' };
+const NOGA = { girl: true, skin: '#e9b995', skinShade: '#cf9a78', hair: '#1f1512', hairShine: '#4a3128', lips: '#c9606a', blush: '#f0a3a0', hasBeard: false, hasMustache: false, hasGlasses: false, outfit: 'dress', shirt: '#f6f2ea', shirtShade: '#ddd5c6', inner: '#fffdf8', buttons: '#e79aaa', dress: '#f6f2ea', dressShade: '#ddd5c6', pants: '#f6f2ea', shoes: '#c79f7d' };
+const SANTA = { type: 'solid', colors: ['#c8102e'], trim: '#f6f6f6', dress: '#c8102e', dressShade: '#9a0c22' };
+const ctx = document.getElementById('c').getContext('2d');
+const poses = [{ frame: 'stand' }, { pose: 'hips' }, { pose: 'crossed' }, { pose: 'pockets' }, { pose: 'thumbs' }, { pose: 'phone', look: -1 }, { pose: 'wave' }, { pose: 'scratch', look: 1 }, { frame: 'walkA' }, { frame: 'sit', mug: 'hand' }, { back: true },
+  { frame: 'stand', santa: true, jersey: SANTA }, { pose: 'hips', santa: true, jersey: SANTA }];
+const sc = +(location.hash.slice(1) || 5), per = Math.floor(1290 / (17 * sc)); const list = poses.slice(+(new URLSearchParams(location.search).get('from') || 0)); [BOB, NOGA].forEach((a, row) => list.slice(0, per).forEach((o, i) => Sprite.draw(ctx, 8 + i * 17 * sc, 20 + row * 27 * sc, a, { scale: sc, ...o })));
+</script></body></html>

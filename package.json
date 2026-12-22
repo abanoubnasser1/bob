@@ -1,0 +1,77 @@
+{
+  "name": "bob",
+  "version": "0.1.2",
+  "description": "Bob & Noga - pixel-art desktop assistant",
+  "main": "src/main/index.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "icon": "node scripts/make-icon.js",
+    "shortcuts": "node scripts/make-icon.js && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-shortcuts.ps1",
+    "gaming-preview": "node scripts/gaming-preview.js",
+    "dist": "node scripts/make-icon.js && electron-builder --win nsis --x64",
+    "update": "node scripts/make-update.js"
+  },
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "fast-xml-parser": "^5.12.1",
+    "imapflow": "^2.12.2",
+    "uiohook-napi": "^1.5.5",
+    "ws": "^8.23.1"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  },
+  "author": "Bob & Noga",
+  "build": {
+    "appId": "com.bobnoga.app",
+    "productName": "Bob & Noga",
+    "copyright": "Bob & Noga",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "config.example.json",
+      "package.json",
+      "!src/**/*.md"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/bob.ico",
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
+      "runAfterFinish": true,
+      "installerIcon": "assets/bob.ico",
+      "uninstallerIcon": "assets/bob.ico",
+      "artifactName": "Bob-Noga-Setup-${version}.exe",
+      "include": "build/installer.nsh",
+      "uninstallDisplayName": "Bob & Noga",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

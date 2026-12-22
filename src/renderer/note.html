@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+  <title>Bob note</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; font-family: "Segoe UI Variable Text", "Segoe UI", Tahoma, sans-serif; }
+    #note {
+      position: absolute; inset: 4px; display: flex; flex-direction: column; overflow: hidden;
+      background: var(--c, #fff3a3); border-radius: 10px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, .28), inset 0 -18px 30px -24px rgba(0, 0, 0, .25);
+    }
+    #bar {
+      display: flex; align-items: center; gap: 4px; padding: 5px 6px; -webkit-app-region: drag;
+      background: rgba(0, 0, 0, .06); opacity: .35; transition: opacity .15s;
+    }
+    #note:hover #bar, #note:focus-within #bar { opacity: 1; }
+    #bar button, .dot { -webkit-app-region: no-drag; }
+    #bar button {
+      display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px;
+      background: transparent; color: rgba(0, 0, 0, .6); cursor: pointer;
+    }
+    #bar button:hover { background: rgba(0, 0, 0, .1); color: #000; }
+    #bar button.on { color: #000; background: rgba(0, 0, 0, .14); }
+    svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #dots { display: flex; gap: 4px; margin-inline-start: auto; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid rgba(0, 0, 0, .25); cursor: pointer; padding: 0; }
+    textarea {
+      flex: 1; resize: none; border: none; outline: none; background: transparent; color: #2b2410;
+      font: inherit; font-size: 14.5px; line-height: 1.55; padding: 6px 12px 12px;
+    }
+    textarea::placeholder { color: rgba(0, 0, 0, .35); }
+  </style>
+</head>
+<body>
+  <div id="note">
+    <div id="bar">
+      <button id="add" title="نوتة جديدة"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button id="pin" title="خليها فوق كل الشبابيك"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/></svg></button>
+      <div id="dots"></div>
+      <button id="hide" title="خبّيها (بتفضل في قايمة النوتات)"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      <button id="del" title="امسح النوتة"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg></button>
+    </div>
+    <textarea id="text" placeholder="اكتب أي حاجة..."></textarea>
+  </div>
+  <script src="note.js"></script>
+</body>
+</html>

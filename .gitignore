@@ -1,0 +1,6 @@
+node_modules/
+config.json
+data/
+dist/
+# real search results from this PC (preview only)
+dev/search-sample.json

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- Dev preview of the setup window (src/renderer/setup.html) with a fake window.setup API.
+     ?fresh=0 = "re-do setup" with saved values. Saved form ends up in window.__saved. -->
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8" /><base href="../src/renderer/" /></head>
+<body>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const m = { exports: {} }; new Function('module', await fetch('../main/persona.js').then((r) => r.text()))(m);
+  const ex = await fetch('../../config.example.json').then((r) => r.json());
+  const fresh = q.get('fresh') !== '0';
+  window.setup = {
+    info: async () => ({
+      fresh, persona: fresh ? '' : 'noga', name: fresh ? '' : 'Noga', gender: fresh ? 'm' : 'f', city: 'Cairo',
+      hasGemini: !fresh, hasClaude: false, gmail: fresh ? '' : 'x@gmail.com', hasGmailPass: !fresh, other: null,
+      teams: fresh ? [] : ['ahly'], house: true, plants: true, lovesOn: null,
+      loves: [{ key: 'offers', icon: '🛍️', name: 'عروض السكين كير والجمال' }, { key: 'artOfDay', icon: '🖼️', name: 'لوحة اليوم' }, ...m.exports.PERSONAS.noga.defaults.interests.map((x) => ({ key: x.key, icon: x.icon, name: x.name }))],
+      looks: { bob: ex.appearance, noga: m.exports.PERSONAS.noga.appearance },
+      allTeams: [...ex.football.teams, { key: 'real', name: 'ريال مدريد', jersey: { colors: ['#f5f5f5'] } }, { key: 'liverpool', name: 'ليفربول', jersey: { colors: ['#d11317'] } }].map((t) => ({ key: t.key, name: t.name, colors: t.jersey?.colors || [] })),
+    }),
+    checkGemini: async (k) => (k.startsWith('AIza') ? { ok: true } : { ok: false, error: 'API key not valid' }),
+    save: async (f) => { window.__saved = f; return { ok: true }; },
+    open: (u) => { window.__opened = u; }, quit: () => { window.__quit = true; },
+  };
+  const doc = new DOMParser().parseFromString(await fetch('setup.html').then((r) => r.text()), 'text/html');
+  for (const l of doc.head.querySelectorAll('link')) document.head.append(l);
+  document.body.innerHTML = doc.body.innerHTML.replace(/<script[\s\S]*?<\/script>/g, '');
+  for (const src of ['sprite.js', 'setup.js']) await new Promise((res) => { const s = document.createElement('script'); s.src = src; s.onload = res; document.body.append(s); });
+})();
+</script>
+</body>
+</html>

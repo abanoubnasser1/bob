@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- Served by music.js on 127.0.0.1 (YouTube's player refuses file:// pages). Hosts the official YouTube
+     IFrame player and the SoundCloud widget; Bob's window drives it with postMessage and gets its state back. -->
+<html><head><meta charset="utf-8"><title>Bob media</title>
+<style>html, body { margin: 0; height: 100%; background: #000; overflow: hidden; } #yt, #sc { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; } .off { display: none; }</style>
+</head><body>
+<div id="yt" class="off"></div>
+<iframe id="sc" class="off" allow="autoplay" src="about:blank"></iframe>
+<script>
+  const parentOrigin = '*'; // the only parent is Bob's own window (file://), which has no usable origin
+  const post = (m) => parent.postMessage({ bobMedia: true, ...m }, parentOrigin);
+  let source = null, yt = null, ytReady = false, sc = null, pending = null, vol = 70, ended = false;
+  const st = { playing: false, progress: 0, duration: 0 };
+
+  // ---- YouTube ----
+  const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.append(tag);
+  window.onYouTubeIframeAPIReady = () => {
+    yt = new YT.Player('yt', {
+      width: '100%', height: '100%',
+      playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
+      events: {
+        onReady: () => { ytReady = true; yt.setVolume(vol); if (pending?.source === 'youtube') load(pending); },
+        onStateChange: (e) => {
+          if (source !== 'youtube') return;
+          st.playing = e.data === YT.PlayerState.PLAYING;
+          if (e.data === YT.PlayerState.ENDED && !ended) { ended = true; post({ type: 'ended' }); }
+        },
+        onError: (e) => { if (source === 'youtube') post({ type: 'error', code: e.data }); },
+      },
+    });
+  };
+  document.getElementById('yt').classList.add('off');
+
+  // ---- SoundCloud ----
+  const scTag = document.createElement('script'); scTag.src = 'https://w.soundcloud.com/player/api.js'; document.head.append(scTag);
+  const scUrl = (id) => (/^https?:/.test(String(id)) ? String(id) : `https://api.soundcloud.com/tracks/${id}`); // a pasted link, or an API track id
+  function scLoad(id) {
+    const frame = document.getElementById('sc');
+    const url = `https://w.soundcloud.com/player/?url=${encodeURIComponent(scUrl(id))}&auto_play=true&visual=true&show_comments=false&hide_related=true&show_teaser=false`;
+    if (!sc) {
+      frame.src = url;
+      frame.onload = () => {
+        sc = SC.Widget(frame);
+        sc.bind(SC.Widget.Events.READY, () => { sc.setVolume(vol); sc.play(); });
+        sc.bind(SC.Widget.Events.PLAY, () => { if (source === 'soundcloud') st.playing = true; });
+        sc.bind(SC.Widget.Events.PAUSE, () => { if (source === 'soundcloud') st.playing = false; });
+        sc.bind(SC.Widget.Events.FINISH, () => { if (source === 'soundcloud' && !ended) { ended = true; post({ type: 'ended' }); } });
+        sc.bind(SC.Widget.Events.ERROR, () => { if (source === 'soundcloud') post({ type: 'error' }); });
+      };
+    } else sc.load(scUrl(id), { auto_play: true, visual: true, show_comments: false, hide_related: true, callback: () => sc.setVolume(vol) });
+  }
+
+  function load(item) {
+    pending = item; ended = false; st.progress = 0; st.duration = item.duration || 0;
+    if (item.source === 'youtube') {
+      if (source === 'soundcloud' && sc) sc.pause();
+      source = 'youtube';
+      document.getElementById('sc').classList.add('off'); document.getElementById('yt').classList.remove('off');
+      if (ytReady) { yt.loadVideoById(item.id); yt.setVolume(vol); pending = null; }
+      const f = document.getElementById('yt'); if (f.tagName === 'IFRAME') f.classList.remove('off');
+    } else if (item.source === 'soundcloud') {
+      if (source === 'youtube' && ytReady) yt.stopVideo();
+      source = 'soundcloud'; pending = null;
+      const y = document.getElementById('yt'); y.classList.add('off');
+      document.getElementById('sc').classList.remove('off');
+      scLoad(item.id);
+    }
+  }
+  function stop() {
+    if (ytReady) yt.stopVideo(); if (sc) sc.pause();
+    source = null; st.playing = false;
+  }
+
+  addEventListener('message', (e) => {
+    if (e.source !== parent) return; // only Bob's window gives orders
+    const m = e.data; if (!m || !m.bobMedia) return;
+    if (m.cmd === 'load') load(m.item);
+    else if (m.cmd === 'stop') stop();
+    else if (m.cmd === 'play') { if (source === 'youtube' && ytReady) yt.playVideo(); if (source === 'soundcloud' && sc) sc.play(); }
+    else if (m.cmd === 'pause') { if (source === 'youtube' && ytReady) yt.pauseVideo(); if (source === 'soundcloud' && sc) sc.pause(); }
+    else if (m.cmd === 'toggle') { if (st.playing) { if (source === 'youtube' && ytReady) yt.pauseVideo(); if (source === 'soundcloud' && sc) sc.pause(); } else { if (source === 'youtube' && ytReady) yt.playVideo(); if (source === 'soundcloud' && sc) sc.play(); } }
+    else if (m.cmd === 'volume') { vol = m.value; if (ytReady) yt.setVolume(vol); if (sc) sc.setVolume(vol); }
+    else if (m.cmd === 'seek') { if (source === 'youtube' && ytReady) yt.seekTo(m.value / 1000, true); if (source === 'soundcloud' && sc) sc.seekTo(m.value); }
+  });
+
+  // state back to Bob twice a second
+  setInterval(() => {
+    if (source === 'youtube' && ytReady) { st.progress = (yt.getCurrentTime() || 0) * 1000; st.duration = (yt.getDuration() || 0) * 1000 || st.duration; }
+    if (source === 'soundcloud' && sc) { sc.getPosition((p) => (st.progress = p)); sc.getDuration((d) => (st.duration = d || st.duration)); }
+    post({ type: 'state', source, playing: st.playing, progress: st.progress, duration: st.duration, volume: vol });
+  }, 500);
+  post({ type: 'hello' });
+</script>
+</body></html>
