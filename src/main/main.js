@@ -36,6 +36,7 @@ const search = require('./services/search');
 const screenWatch = require('./services/screen');
 const wallpaper = require('./services/wallpaper');
 const weather = require('./services/weather');
+const updater = require('./services/updater');
 
 app.setName(who.en);
 app.setAppUserModelId(packaged ? 'com.bobnoga.app' : 'com.bobnoga.dev');
@@ -52,8 +53,22 @@ const send = (ch, data) => win && !win.isDestroyed() && win.webContents.send(ch,
 music.init(send);
 const say = (pages, opts = {}) => send('bob:say', { pages: [].concat(pages).map((p) => (typeof p === 'string' ? { text: p } : p)), ...opts });
 
+// Bob's screen: the one picked in the settings while it's plugged in, otherwise the primary one
+const bobDisplay = () => screen.getAllDisplays().find((d) => d.id === settings.get('screen')) || screen.getPrimaryDisplay();
+const bobCorner = () => { const r = screen.dipToScreenRect(null, bobDisplay().bounds); return { x: r.x, y: r.y }; }; // in real pixels
+screenWatch.where = bobCorner;
+wallpaper.setWhere(bobCorner);
+notes.setHome(bobDisplay);
+// for the settings menu, left to right; empty with one screen
+function screenChoices() {
+  const all = screen.getAllDisplays(), main = screen.getPrimaryDisplay().id;
+  if (all.length < 2) return [];
+  return all.sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y).map((d, i) => ({ id: d.id === main ? 0 : d.id, label: d.id === main ? `${i + 1} (الأساسية)` : String(i + 1) }));
+}
+let moveHome = () => {}; // set by createWindow: go to the chosen screen now
+
 function createWindow() {
-  const { workArea } = screen.getPrimaryDisplay();
+  const { workArea } = bobDisplay();
   win = new BrowserWindow({
     x: workArea.x, y: workArea.y + workArea.height - winHeight(workArea), width: workArea.width, height: winHeight(workArea),
     transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false,
@@ -73,7 +88,7 @@ function createWindow() {
   // display changes) and then Bob floats mid-screen and the house's live bits drift off the wallpaper.
   const fit = () => {
     if (!win || win.isDestroyed()) return;
-    const { workArea: w } = screen.getPrimaryDisplay();
+    const { workArea: w } = bobDisplay();
     const want = { x: w.x, y: w.y + w.height - winHeight(w), width: w.width, height: winHeight(w) };
     const b = win.getBounds();
     if (['x', 'y', 'width', 'height'].every((k) => Math.abs(b[k] - want[k]) <= 2)) return;
@@ -83,6 +98,10 @@ function createWindow() {
   screen.on('display-metrics-changed', () => { fit(); setTimeout(fit, 1500); setTimeout(() => send('bob:moved'), 2500); }); // scaling/resolution changed: re-layout even if the window didn't move
   screen.on('display-added', () => setTimeout(fit, 1500));
   screen.on('display-removed', () => setTimeout(fit, 1500));
+  let wpTimer = null; // screens changed: keep the house on Bob's screen only
+  const reWall = () => { clearTimeout(wpTimer); wpTimer = setTimeout(() => { if (settings.get('house') !== false) wallpaper.refresh(); }, 6000); };
+  moveHome = () => { fit(); setTimeout(fit, 800); reWall(); };
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, reWall);
   win.on('moved', fit); win.on('resized', fit);
   setInterval(fit, 4000);
   // Drawn in one place, clickable in another: Chromium kept an old screen scale (after a scaling / display
@@ -388,6 +407,8 @@ ipcMain.handle('bob:ask', async (_e, text) => {
   try { const r = await brain.ask(text, handlers); return readingBriefing || ownBubble ? null : r; } catch (e) { return `حصلت مشكلة: ${e.message}`; } // reading the briefing: the reader is the answer
 });
 ipcMain.handle('bob:action', async (_e, action) => {
+  if (action.id === 'update') { runUpdate(); return null; }
+  if (action.id === 'update_later') { store.set('updateSkip', { version: updateFound?.version, until: Date.now() + 24 * 3600e3 }); return 'ماشي، هفكرك بكرة 👌'; }
   try {
     if (action.id === 'open') { shell.openExternal(action.url); return null; }
     if (action.id === 'pages' && PAGES[action.name]) {
@@ -455,7 +476,11 @@ ipcMain.handle('bob:settings', (_e, { key, value } = {}) => {
     send('bob:house-cfg', value !== false); send('bob:desktop', houseOn());
     if (value === false) wallpaper.restore(); // your own wallpaper back
   }
-  return { ...settings.all(), spotify: spotify.connected() };
+  if (key === 'screen') moveHome();
+  const screens = screenChoices();
+  const s = settings.all();
+  if (!screens.some((x) => x.id === s.screen)) s.screen = 0; // the picked one is unplugged: he's on the primary
+  return { ...s, screens, spotify: spotify.connected() };
 });
 ipcMain.on('bob:app', (_e, cmd) => {
   if (cmd === 'config') shell.openPath(CONFIG_FILE);
@@ -650,7 +675,7 @@ function startCursorWatcher() {
     if (x === lastX && y === lastY) return;
     lastX = x; lastY = y;
     send('bob:cursor', { x, y });
-  }, 100);
+  }, 50);
 }
 
 // Waits (up to ~2 min) for the internet - right after Windows sign-in Wi-Fi may not be up yet.
@@ -707,6 +732,37 @@ voice.on('error', (e) => {
   say(`🎙️ ${msg}`);
 });
 
+// ---------- Updates (installed app only) ----------
+let updateFound = null, updating = false;
+async function updateLoop(asked = false) {
+  if (!packaged || updating) return;
+  try { updateFound = await updater.check(app.getVersion()); } catch (e) {
+    if (asked) say('مش عارف أوصل لجيت هب دلوقتي، جرّب كمان شوية 📡');
+    return;
+  }
+  if (!updateFound) { if (asked) say(`انت على آخر إصدار (${app.getVersion()}) ✓`); return; }
+  const skip = store.get('updateSkip');
+  if (!asked && (gaming.active || focus.state || (skip?.version === updateFound.version && Date.now() < skip.until))) return;
+  say([{ text: `🎁 نزل إصدار جديد: ${updateFound.version}\nأحدّث نفسي؟ هقفل وأرجع لوحدي، وإعداداتك زي ما هي.`, actions: [{ id: 'update', label: 'حدّث دلوقتي' }, { id: 'update_later', label: 'بعدين' }] }]);
+}
+async function runUpdate() {
+  if (!updateFound || updating) return;
+  updating = true;
+  try {
+    let shown = 0;
+    say('⬇️ بنزّل الإصدار الجديد...');
+    const file = await updater.download(updateFound, (p) => { if (p - shown >= 0.25 && p < 1) { shown = p; say(`⬇️ بنزّل الإصدار الجديد... ${Math.round(p * 100)}%`); } });
+    say('🔧 ثواني وراجعلك...');
+    await new Promise((r) => setTimeout(r, 1500));
+    await updater.install(file);
+    app.quit();
+  } catch (e) {
+    updating = false;
+    console.warn('[update]', e.message);
+    say([{ text: e.message === 'checksum' ? 'الملف نزل ناقص أو متغير، فمسطبتوش. جرّب تاني' : 'التحديث منفعش. جرّب تاني، أو نزّله بنفسك من جيت هب', actions: [{ id: 'update', label: 'جرّب تاني' }, { id: 'open', label: 'افتح جيت هب', url: updater.PAGE }] }]);
+  }
+}
+
 function createTray() {
   // assets/bob.png is 256px = exactly 16x the pixel map, so it shrinks to 16px without blur.
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
@@ -724,6 +780,7 @@ function createTray() {
     { label: win?.isVisible() ? `خبّي ${who.name}` : `اظهر ${who.name}`, click: () => (win.isVisible() ? win.hide() : win.showInactive()) },
     { label: 'افتح config.json', click: () => shell.openPath(CONFIG_FILE) },
     { label: 'الإعداد من جديد (بوب / نوجا، الاسم، المفاتيح...)', click: () => { app.relaunch({ args: [...process.argv.slice(1).filter((x) => x !== '--startup'), '--setup'] }); app.exit(0); } },
+    ...(packaged ? [{ label: `شوف لو فيه تحديث (${app.getVersion()})`, click: () => updateLoop(true) }] : []),
     { label: 'خروج', click: () => app.quit() },
   ]);
   tray.on('click', () => tray.popUpContextMenu(menu()));
@@ -751,6 +808,12 @@ app.whenReady().then(() => {
     setTimeout(greet, STARTUP ? 500 : 2500);
   });
 
+  if (packaged) {
+    require('./setup').repair();
+    const was = store.get('version'), now = app.getVersion();
+    if (was !== now) { store.set('version', now); updater.clean(); if (was && updater.newer(now, was)) setTimeout(() => say(`اتحدثت لإصدار ${now} ✨`), 6000); }
+    setTimeout(updateLoop, 3 * 60e3); setInterval(updateLoop, 6 * 3600e3);
+  }
   matchLoop(); setInterval(matchLoop, 60e3);
   setTimeout(freeGamesLoop, 2 * 60e3); // first check shortly after start, then every few hours
   setInterval(freeGamesLoop, (config.freeGames.checkEveryHours || 6) * 3600e3);

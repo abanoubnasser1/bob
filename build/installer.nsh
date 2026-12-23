@@ -54,7 +54,9 @@
 ; "Bob.lnk" that something else made (e.g. Bob running from the project folder) is never touched.
 ; Also removes the "start with Windows" entry. Settings in %APPDATA%\BobNoga are kept (they hold your
 ; keys/passwords - delete that folder yourself if you want them gone).
+; Installing a new version runs the old uninstaller with --updated: nothing of this then.
 !macro customUnInstall
+  ${ifNot} ${isUpdated}
   ClearErrors
   FileOpen $0 "$APPDATA\BobNoga\shortcuts.txt" r
   IfErrors bobnoga_done
@@ -80,4 +82,5 @@
     Delete "$APPDATA\BobNoga\shortcuts.txt"
   bobnoga_done:
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BobNoga"
+  ${endIf}
 !macroend

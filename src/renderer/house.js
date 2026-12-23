@@ -729,21 +729,16 @@
   function bobSprite(A, o) {
     const key = JSON.stringify(o);
     if (bobCache.has(key)) return bobCache.get(key);
-    if (typeof Sprite !== 'undefined') { // the same drawing as on the taskbar (sprite.js), at half-art-pixel detail
+    if (typeof Sprite !== 'undefined') { // the same drawing as on the taskbar (sprite.js), one canvas pixel per cell
       const girl = A && A.girl;
-      const cv = document.createElement('canvas'); cv.width = 32; cv.height = 2 * (BOB_TOP + 27);
+      const cv = document.createElement('canvas'); cv.width = 56; cv.height = 2.5 * (BOB_TOP + 28); // wider than his 16: arms, hat and hair stick out
       const g = cv.getContext('2d');
-      if (!o.back) { g.translate(32, 0); g.scale(-1, 1); } // the house's default is facing down-left
-      Sprite.draw(g, 0, 2 * BOB_TOP, A || {}, {
-        scale: 2, frame: o.frame || 'stand', blink: o.blink, talk: o.talk, headphones: o.phones, santa: o.santa, back: o.back, noStool: true,
-        mug: o.mug, jersey: o.santa && !girl ? SANTA_J : null, pose: o.throw ? 'wave' : null,
+      if (!o.back) { g.translate(56, 0); g.scale(-1, 1); } // the house's default is facing down-left
+      Sprite.draw(g, 8, 2.5 * BOB_TOP, A || {}, {
+        scale: 2.5, frame: o.frame || 'stand', blink: o.blink, talk: o.talk, headphones: o.phones, santa: o.santa, back: o.back, noStool: true,
+        mug: o.mug, jersey: o.santa && !girl ? SANTA_J : null, pose: o.cheer ? 'cheer' : o.throw ? 'wave' : null, book: o.book,
       });
-      if (o.book) { // an open book in both hands
-        const by = 2 * BOB_TOP + 2 * ((o.frame === 'sit' ? 2 : 0) + 14);
-        g.fillStyle = '#264653'; g.fillRect(9, by, 14, 6); g.fillStyle = '#f4ecd8'; g.fillRect(10, by + 1, 5, 4); g.fillRect(17, by + 1, 5, 4);
-        g.fillStyle = '#c9bfa8'; g.fillRect(11, by + 2, 3, 1); g.fillRect(18, by + 2, 3, 1);
-      }
-      cv.hi = 2;
+      cv.hi = 2.5;
       bobCache.set(key, cv);
       return cv;
     }
@@ -815,6 +810,11 @@
   let sleepSpr = null;
   function sleepHead(A) { // head on the pillow, eyes shut, glasses off (they're on the nightstand), mouth a bit open
     if (sleepSpr) return sleepSpr;
+    if (typeof Sprite !== 'undefined') {
+      sleepSpr = document.createElement('canvas'); sleepSpr.width = 56; sleepSpr.height = 31; sleepSpr.hi = 2.5;
+      Sprite.draw(sleepSpr.getContext('2d'), 8, 3.5, A || {}, { scale: 2.5, frame: 'stand', blink: true, noGlasses: true, talk: 0.3 });
+      return sleepSpr;
+    }
     const girl = A && A.girl;
     const rows = (girl ? GIRL.HEAD_F : HEAD_F).map((r, y) => {
       if (girl && y === 6) return r.replace(/E/g, 's');
@@ -1151,7 +1151,9 @@
     // ---------------- drawing ----------------
     const mk = mkArt;
     const dyn = mk(), emis = mk(), fx = mk();
+    dyn.width = AW * RES * 2; dyn.height = AH * RES * 2; // finer than the room: Bob's drawing has smaller pixels
     const dg = dyn.getContext('2d'), eg = emis.getContext('2d'), xg = fx.getContext('2d');
+    dg.setTransform(RES * 2, 0, 0, RES * 2, 0, 0); dg.imageSmoothingEnabled = false;
     let bgArt = null, bgKey = '', snowMask = null, snowMaskKey = '';
     const PATCH = PLANTS.map((p) => { // where each swaying plant lives (art px), to paint the room behind it back first
       const pts = []; for (const X of [p.fp[0], p.fp[2]]) for (const Y of [p.fp[1], p.fp[3]]) for (const Z of p.hang ? [18, 48] : [0, 32]) pts.push(P(X, Y, Z));
@@ -1268,7 +1270,7 @@
         const [px, py] = P(h.pos[0], h.pos[1], zz);
         const opts = { back: h.face === 'b', frame: 'stand', blink: Boolean(o.blink), talk: o.talk || 0, phones: Boolean(bob.music), santa: XMAS() };
         if (pose === 'bath') opts.santa = false;
-        let spr, x = px - 8, y = py - 24 - BOB_TOP, clipH = null;
+        let spr, x = px - 8, y = py - 24 - BOB_TOP, clipH = null; // x, y: his 16-wide box; the picture itself is wider
         const paused = h.busy && h.act !== 'talk' && !h.userGo && !h.arrived;
         if (pose === 'walk' && !paused) { opts.frame = Math.floor(h.walked * 3.4) % 2 ? 'walkA' : 'walkB'; opts.talk = 0; }
         if (pose === 'sit') { opts.frame = 'sit'; if (here === 'read') opts.book = true; y = py - 20 - BOB_TOP; }
@@ -1279,19 +1281,20 @@
           if (here === 'talk' || (h.busy && !h.userGo)) { opts.back = false; }
         }
         // goal! little hops + arms up, facing you
-        if (h.cheerUntil > now && pose !== 'walk') { y -= Math.round(Math.abs(Math.sin((now - h.cheerAt) / 160)) * 4); opts.back = false; opts.throw = true; }
+        if (h.cheerUntil > now && pose !== 'walk') { y -= Math.round(Math.abs(Math.sin((now - h.cheerAt) / 160)) * 4); opts.back = false; opts.cheer = true; }
         if (pose === 'bath') { opts.back = false; opts.blink = Math.floor(now / 3000) % 2 ? opts.blink : true; y = P(h.pos[0], h.pos[1], 6.6)[1] - 16 - BOB_TOP; clipH = 16 + BOB_TOP; }
         if (paused) opts.back = false;
         const flip = paused || here === 'talk' ? false : h.flip;
         if (!lying) {
           spr = bobSprite(A, opts);
           const bobY = pose === 'walk' && opts.frame === 'walkA' ? -1 : 0;
+          const w = spr.width / (spr.hi || 1), left = x - (w - 16) / 2;
           const drawIt = () => {
-            if (clipH) { dg.save(); dg.beginPath(); dg.rect(Math.round(x), Math.round(y), 16, clipH); dg.clip(); blit(dg, spr, x, y, flip); dg.restore(); }
-            else blit(dg, spr, x, y + bobY, flip);
+            if (clipH) { dg.save(); dg.beginPath(); dg.rect(Math.round(left), Math.round(y), w, clipH); dg.clip(); blit(dg, spr, left, y, flip); dg.restore(); }
+            else blit(dg, spr, left, y + bobY, flip);
           };
           bobBox = { x: Math.round(x), y: Math.round(y) + BOB_TOP, w: 16, h: (clipH || spr.height / (spr.hi || 1)) - BOB_TOP };
-          items.push({ fp: [h.pos[0] - 0.2, h.pos[1] - 0.2, h.pos[0] + 0.2, h.pos[1] + 0.2], draw: drawIt, actor: bobBox, own: a?.own, front: [...(a?.front || []), ...(here === 'fridge' && t > 1000 ? ['fridgeDoor'] : [])] });
+          items.push({ fp: [h.pos[0] - 0.2, h.pos[1] - 0.2, h.pos[0] + 0.2, h.pos[1] + 0.2], draw: drawIt, actor: { ...bobBox, x: Math.round(left), w: Math.ceil(w) }, own: a?.own, front: [...(a?.front || []), ...(here === 'fridge' && t > 1000 ? ['fridgeDoor'] : [])] });
           bobTop = y + BOB_TOP; bobCenter = px;
         }
       }
@@ -1359,7 +1362,7 @@
         if (A.hasGlasses !== false) { const gx = P(2.75, 0.55, 8.1); dg.fillStyle = '#5a5a5a'; dg.fillRect(gx[0], gx[1] - 1, 2, 1); dg.fillRect(gx[0] + 3, gx[1] - 1, 2, 1); dot(dg, gx[0] + 2, gx[1] - 1, '#5a5a5a'); }
         const hp = P(0.82, 0.95, 7.4), hs = sleepHead(A);
         const tilt = Math.sin(now / 900) > 0 ? 0 : 1; // breathing
-        blit(dg, hs, hp[0] - 8, hp[1] - hs.height / 2 + 5 + tilt);
+        blit(dg, hs, hp[0] - hs.width / hs.hi / 2, hp[1] - 9 + tilt);
         const br = Math.sin(now / 900) > 0 ? 0.25 : 0; // breathing
         box(dg, 0.3, 1.3, 6, 1.6, 1.95, 2.2 + br, C.mustard, { edge: '#ebbd5c' }); box(dg, 0.5, 1.5, 8.2 + br, 1.1, 1.3, 0.6, '#e2b04e', { flat: true });
         line(dg, P(0.4, 1.35, 8.2), P(1.85, 1.35, 8.2), '#f0c768');

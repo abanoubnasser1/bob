@@ -33,8 +33,9 @@ function open(note) {
   wins.set(note.id, win);
 }
 
+let home = () => screen.getPrimaryDisplay(); // new notes open on Bob's screen
 function create(text = '') {
-  const { workArea: wa } = screen.getPrimaryDisplay();
+  const { workArea: wa } = home();
   const n = all().length;
   const note = {
     id: `n${Date.now().toString(36)}`, text, color: COLORS[n % COLORS.length], pinned: false,
@@ -73,4 +74,4 @@ ipcMain.on('note:delete', (e) => {
 });
 function idOf(e) { for (const [id, w] of wins) if (w.webContents === e.sender) return id; return null; }
 
-module.exports = { setOnChange, create, restore, show, hide, showAll, hideAll, remove, list, all, COLORS };
+module.exports = { setHome: (fn) => { home = fn; }, setOnChange, create, restore, show, hide, showAll, hideAll, remove, list, all, COLORS };

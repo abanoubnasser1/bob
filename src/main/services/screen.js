@@ -9,7 +9,7 @@ const { config } = require('../config');
 const SKIP_CLS = new Set(['Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW', 'Windows.UI.Core.CoreWindow', 'NotifyIconOverflowWindow', 'TopLevelWindowForOverflowXamlIsland', 'XamlExplorerHostIslandWindow']);
 
 class Screen extends EventEmitter {
-  constructor() { super(); this.proc = null; this.fg = null; this.target = null; this.apps = []; this.desktop = false; }
+  constructor() { super(); this.proc = null; this.fg = null; this.target = null; this.apps = []; this.desktop = false; this.where = null; }
 
   start() {
     if (this.proc) return;
@@ -44,8 +44,10 @@ class Screen extends EventEmitter {
     // the window you were last using (not Bob, not the desktop/taskbar) = what "this window" means
     if (fg?.hwnd && !fg.bob && !SKIP_CLS.has(fg.cls) && fg.title) this.target = { hwnd: fg.hwnd, title: fg.title, proc: fg.proc };
     const ignore = (config.house?.ignoreApps || []).map((x) => x.toLowerCase());
-    const visible = this.apps.filter((a) => !ignore.includes(String(a.proc).toLowerCase()));
-    const desk = visible.length === 0; // nothing open on screen -> you're looking at the desktop
+    // only windows on Bob's own screen count (`where` = its corner, { x, y }); a window we can't place counts too
+    const here = this.where?.();
+    const visible = this.apps.filter((a) => !ignore.includes(String(a.proc).toLowerCase()) && (!here || !a.on?.length || a.on.some((c) => { const [x, y] = c.split(',').map(Number); return Math.abs(x - here.x) < 5 && Math.abs(y - here.y) < 5; })));
+    const desk = visible.length === 0; // nothing open there -> you're looking at the desktop
     if (desk !== this.desktop) { this.desktop = desk; this.emit('desktop', desk); }
     this.emit('fg', fg);
   }

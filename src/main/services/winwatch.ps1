@@ -25,12 +25,23 @@ public class BobWin {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  delegate bool MonProc(IntPtr m, IntPtr dc, ref RECT r, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonProc f, IntPtr p);
   [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint k, out byte a, out uint f);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   public static string Text(IntPtr h) { var s = new StringBuilder(512); InternalGetWindowText(h, s, 512); return s.ToString(); }
   public static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
   public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   public static bool Cloaked(IntPtr h) { int v; return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0; }
+  // screens this window is really on ("x,y" of each one's corner in real pixels), so Bob only minds the windows on his own
+  public static string[] Screens(IntPtr h) {
+    var on = new List<string>(); IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-4));
+    try { RECT w; if (GetWindowRect(h, out w)) EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr m, IntPtr dc, ref RECT r, IntPtr p) => {
+      if (Math.Min(w.R, r.R) - Math.Max(w.L, r.L) >= 120 && Math.Min(w.B, r.B) - Math.Max(w.T, r.T) >= 80) on.Add(r.L + "," + r.T); return true; }, IntPtr.Zero);
+    } finally { if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+    return on.ToArray();
+  }
   // real app windows the user would see: visible, not minimized, not cloaked, no owner, not a tool window, has a title
   public static List<IntPtr> AppWindows(uint skipPid) {
     var list = new List<IntPtr>();
@@ -82,7 +93,7 @@ while ($true) {
   $fg = [BobWin]::GetForegroundWindow()
   $fgPid = [BobWin]::Pid($fg); $fgCls = [BobWin]::Cls($fg)
   $apps = [BobWin]::AppWindows([uint32]$BobPid)
-  $appList = @($apps | Select-Object -First 25 | ForEach-Object { @{ hwnd = [int64]$_; title = [BobWin]::Text($_); proc = (PName ([BobWin]::Pid($_))); max = [BobWin]::IsZoomed($_) } })
+  $appList = @($apps | Select-Object -First 25 | ForEach-Object { @{ hwnd = [int64]$_; title = [BobWin]::Text($_); proc = (PName ([BobWin]::Pid($_))); max = [BobWin]::IsZoomed($_); on = @([BobWin]::Screens($_)) } })
   $out = @{ fg = @{ hwnd = [int64]$fg; title = [BobWin]::Text($fg); proc = (PName $fgPid); cls = $fgCls; bob = ($fgPid -eq $BobPid) }; apps = $appList } | ConvertTo-Json -Compress -Depth 4
   if ($out -ne $last -or ([DateTime]::Now - $lastAt).TotalSeconds -ge 3) { [Console]::Out.WriteLine($out); [Console]::Out.Flush(); $last = $out; $lastAt = [DateTime]::Now } # heartbeat every 3s so Bob can tell if this got stuck
   Start-Sleep -Milliseconds 500
