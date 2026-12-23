@@ -604,6 +604,7 @@
     row('📋', 'مساعد النسخ', 'ترجم / لخّص / صحّح لما تنسخ كلام', toggle('clipboardHelper'));
     row('🕹️', 'وضع الجيمنج لوحده', 'بيسكت لما تلعب', toggle('autoGaming'));
     row('🏠', `بيت ${NAME} على الديسكتوب`, 'بيظهر لما مفيش برامج مفتوحة', toggle('house'));
+    if (s.screens?.length > 1) row('🖥️', `${NAME} ${cfg.persona?.female ? 'تقف' : 'يقف'} على أنهي شاشة؟`, 'من الشمال لليمين', seg('screen', s.screens.map((x) => [x.id, x.label])));
     row('🍅', 'مدة التركيز', null, seg('focusMinutes', [[25, '25'], [45, '45'], [50, '50'], [90, '90']]));
     group('تاني');
     const btns = el('div', 'st-btns');
@@ -818,12 +819,16 @@
   const onUi = (x, y) => [bubble, panel, player, screenEl, clipBar, ...CARDS].map(elRect).some((r) => r && inside(r, x, y));
 
   let press = null; // {x, y, at, onHead}
-  addEventListener('mousemove', (e) => {
-    const homeHit = !bob.held && !press && house.hit(e.clientX, e.clientY);
-    canvas.style.cursor = homeHit && !inside(bobRect(), e.clientX, e.clientY) ? 'pointer' : '';
-    const over = bob.held || Boolean(press) || Boolean(homeHit) || inside(bobRect(), e.clientX, e.clientY) || onUi(e.clientX, e.clientY);
+  // Is the mouse on something clickable? Then the window takes clicks, otherwise they pass through it.
+  function hover(x, y) {
+    const homeHit = !bob.held && !press && house.hit(x, y);
+    canvas.style.cursor = homeHit && !inside(bobRect(), x, y) ? 'pointer' : '';
+    const over = bob.held || Boolean(press) || Boolean(homeHit) || inside(bobRect(), x, y) || onUi(x, y);
     hovering = over;
     if (over !== interactive) { interactive = over; api.interactive(over); }
+  }
+  addEventListener('mousemove', (e) => {
+    hover(e.clientX, e.clientY);
     if (press && !bob.held && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) pickUp();
     if (bob.held) {
       bob.swing = bob.swing * 0.8 + (e.clientX - bob.lastMouseX) * 0.2;
@@ -1249,7 +1254,9 @@
     if (!onBob) duck();
   });
   api.on('bob:blur', duck);
-  api.on('bob:cursor', (c) => { cursor = c; });
+  // Mouse-sharing programs (KM...) move the cursor in a way Windows doesn't forward to a click-through window,
+  // so the polled position decides too, not only mousemove.
+  api.on('bob:cursor', (c) => { cursor = c; hover(c.x, c.y); });
   api.on('bob:drink', () => { bob.ducked = false; bob.drinkUntil = performance.now() + 4500; bob.waterUntil = 0; });
   api.on('bob:match', (m) => { bob.match = m; if (m) { bob.mode = 'sit'; } });
   api.on('bob:music', (np) => {
@@ -1352,7 +1359,7 @@
 
   // laptop on a little desk in front of him (focus mode); lid faces Bob, we see its back
   function laptop(x, groundY, now) {
-    const deskY = groundY + 18 * S;
+    const deskY = groundY + 19.5 * S;
     ctx.fillStyle = '#6b4a2f'; ctx.fillRect(x - 3 * S, deskY, spriteW + 6 * S, 1.5 * S);              // desk top
     ctx.fillStyle = '#563a24'; ctx.fillRect(x - 2 * S, deskY + 1.5 * S, S, H - deskY);               // legs
     ctx.fillRect(x + spriteW + S, deskY + 1.5 * S, S, H - deskY);
@@ -1362,7 +1369,7 @@
     const glow = 0.55 + Math.sin(now / 600) * 0.25;                                                   // logo
     ctx.fillStyle = `rgba(255,203,71,${glow})`; ctx.fillRect(x + 7.4 * S, deskY - 4.8 * S, 1.2 * S, 1.2 * S);
     // screen light on his face + typing hands peeking over the lid
-    ctx.fillStyle = 'rgba(120,180,255,.13)'; ctx.fillRect(x + 3 * S, groundY + 2 * S, 10 * S, 9 * S);
+    ctx.fillStyle = 'rgba(120,180,255,.13)'; ctx.fillRect(x + 3 * S, groundY + 4 * S, 10 * S, 8 * S);
     const tap = Math.floor(now / 140) % 2;
     ctx.fillStyle = A.skin;
     ctx.fillRect(x + (3.2 + tap * 0.3) * S, deskY - 1.4 * S, 1.3 * S, 0.9 * S);
@@ -1454,7 +1461,7 @@
         if (t < 3200) { // knocked out: X eyes, the ghost floats up
           flat({ calm: true });
           ctx.font = 'bold 15px "Segoe UI", sans-serif'; ctx.fillStyle = '#111'; ctx.textAlign = 'center';
-          ctx.fillText('✕ ✕', bob.x + 4 * S, H - 9 * S);
+          for (const e of [5.6, 10.4]) ctx.fillText('✕', bob.x + 4.4 * S, H + 4 - e * S); // on his eyes (he's lying on his side)
           const g = Math.min(1, t / 3000);
           ctx.save(); ctx.globalAlpha = 1 - g * 0.6; ctx.font = '26px "Segoe UI Emoji"';
           ctx.fillText('👻', bob.x + 12 * S + Math.sin(now / 300) * 8, H - 16 * S - g * 140); ctx.restore();

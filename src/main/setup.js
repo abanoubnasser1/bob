@@ -52,6 +52,14 @@ function autostart(on) {
   app.setLoginItemSettings({ openAtLogin: Boolean(on), path: process.execPath, args: ['--startup'], name: 'BobNoga' });
 }
 
+// Updating used to remove our shortcuts and the "start with Windows" entry (the old uninstaller runs on every
+// update). If the list of shortcuts is gone, that's what happened: put them back.
+function repair() {
+  if (!packaged || firstRun || fs.existsSync(path.join(HOME, 'shortcuts.txt'))) return;
+  shortcuts(PERSONAS[config.persona] || PERSONAS.bob, true);
+  autostart(true);
+}
+
 // what the form starts with: empty on a new install, your current values when you re-do the setup
 // (passwords and keys are never sent to the page - an empty field means "keep the saved one")
 function current() {
@@ -150,4 +158,4 @@ function run() {
   app.on('window-all-closed', () => app.quit());
 }
 
-module.exports = { run };
+module.exports = { run, repair };

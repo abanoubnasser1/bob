@@ -38,11 +38,24 @@ jobs:
           $app = Start-Process $exe -PassThru
           Start-Sleep 15
           if ($app.HasExited) { throw "Bob closed by himself: $($app.ExitCode)" }
+          # update the way Bob does it himself, while he's running: his shortcuts must survive and he must come back
+          $data = "$env:APPDATA\BobNoga"; New-Item -ItemType Directory -Force $data | Out-Null
+          $lnk = "$env:TEMP\bob-test.lnk"; Set-Content $lnk "x"
+          [IO.File]::WriteAllText("$data\shortcuts.txt", "$lnk`r`n", [Text.Encoding]::Unicode)
+          $p = Start-Process "dist\Bob-Noga-Setup-$env:VERSION.exe" "/S --updated --force-run" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "update did not finish" }
+          if ($p.ExitCode) { throw "update failed: $($p.ExitCode)" }
+          if (-not (Test-Path $exe)) { throw "program missing after the update" }
+          if (-not (Test-Path $lnk) -or -not (Test-Path "$data\shortcuts.txt")) { throw "the update removed the shortcuts" }
+          Start-Sleep 15
+          if (-not $app.HasExited) { throw "the old Bob is still running" }
+          if (-not (Get-Process "Bob & Noga" -ErrorAction SilentlyContinue)) { throw "Bob did not come back after the update" }
           Get-Process "Bob & Noga" | Stop-Process -Force
           Start-Sleep 3
           Start-Process "$dir\Uninstall Bob & Noga.exe" "/S" -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
           if (Test-Path $exe) { throw "uninstall left the program behind" }
+          if (Test-Path $lnk) { throw "uninstall left the shortcuts behind" }
       - name: Publish
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash

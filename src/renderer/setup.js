@@ -51,11 +51,11 @@
     const blink = now % 3400 < 140;
     cards.forEach((c) => {
       const p = c.dataset.persona, hov = c.matches(':hover') || c.classList.contains('sel');
-      drawChar(c.querySelector('canvas'), looks[p], 8, { frame: hov ? (Math.floor(now / 220) % 2 ? 'walkA' : 'walkB') : 'stand', blink, talk: hov ? (Math.sin(now / 90) + 1) / 2 : 0 });
+      drawChar(c.querySelector('canvas'), looks[p], 7.5, { frame: hov ? (Math.floor(now / 220) % 2 ? 'walkA' : 'walkB') : 'stand', blink, talk: hov ? (Math.sin(now / 90) + 1) / 2 : 0 });
     });
     if (persona) {
       const mini = $('mini'); const g = mini.getContext('2d'); g.clearRect(0, 0, 64, 64); g.imageSmoothingEnabled = false;
-      Sprite.draw(g, 0, 2, { ...looks[persona], scale: 4 }, { frame: 'stand', blink });
+      Sprite.draw(g, 0, 7, { ...looks[persona], scale: 4 }, { frame: 'stand', blink });
       if (STEPS[step] === 'done') drawChar($('hero'), looks[persona], 8, { frame: Math.floor(now / 200) % 2 ? 'walkA' : 'walkB', blink, mug: 'hand' });
     }
     requestAnimationFrame(tick);
