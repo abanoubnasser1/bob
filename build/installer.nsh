@@ -49,6 +49,41 @@
   FunctionEnd
 !macroend
 
+; Close a running Bob before touching his files. electron-builder's own check can miss him: its fallback goes
+; through cmd, where the "&" in the program's name cuts the command in two. taskkill is called directly here.
+!macro customCheckAppRunning
+  ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+  ${if} $R0 == 0
+    ${if} ${isUpdated}
+      ; he's closing by himself, give him a moment
+      StrCpy $R1 0
+      ${do}
+        ${ifThen} $R0 != 0 ${|} ${exitDo} ${|}
+        Sleep 500
+        IntOp $R1 $R1 + 1
+        ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+      ${loopUntil} $R1 >= 10
+    ${else}
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK +2
+      Quit
+    ${endIf}
+    StrCpy $R1 0
+    ${do}
+      ${ifThen} $R0 != 0 ${|} ${exitDo} ${|}
+      nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "${APP_EXECUTABLE_FILENAME}"`
+      Pop $R0
+      Sleep 500
+      IntOp $R1 $R1 + 1
+      ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0
+    ${loopUntil} $R1 >= 10
+    ${if} $R0 == 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDOK
+      SetErrorLevel 2
+      Quit
+    ${endIf}
+  ${endIf}
+!macroend
+
 ; Extra uninstall steps for Bob & Noga. The app makes its own shortcuts (named after the assistant you picked)
 ; and writes their paths to %APPDATA%\BobNoga\shortcuts.txt (UTF-16). Only those are deleted here, so a
 ; "Bob.lnk" that something else made (e.g. Bob running from the project folder) is never touched.
