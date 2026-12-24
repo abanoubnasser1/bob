@@ -1,5 +1,6 @@
-// Draws the faces and writes assets/bob.png + bob.ico (from config.appearance) and assets/noga.png + noga.ico
-// (Noga's look from src/main/persona.js). 256px PNG, ICO with 16/32/48/256. No dependencies: tiny PNG encoder below.
+// Takes Bob's and Noga's faces from the app's own drawing (src/renderer/sprite.js) and writes assets/bob.png + bob.ico
+// (from config.appearance) and assets/noga.png + noga.ico (Noga's look from src/main/persona.js).
+// 256px PNG, ICO with 16/20/24/32/48/64/256. No dependencies: tiny PNG encoder below.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -7,62 +8,30 @@ const { config, ROOT } = require('../src/main/config');
 const { PERSONAS } = require('../src/main/persona');
 
 const a = config.persona === 'noga' ? PERSONAS.bob.appearance || require('../config.example.json').appearance : config.appearance;
-const BOB_MAP = [
-  '................',
-  '......HHHH......',
-  '....HHHHHHHH....',
-  '...HHSSSSSSHH...',
-  '...HSSSSSSSSH...',
-  '..sGGGGSSGGGGs..',
-  '..sGSESGGSESGs..',
-  '..sSGGGssGGGSs..',
-  '...bSBBBBBBSb...',
-  '...bbSWWWWSbb...',
-  '....bbbbbbbb....',
-  '......SSSS......',
-  '...TTTRRRRTTT...',
-  '..TTTTtRRtTTTT..',
-  '..TTTTtRRtTKTT..',
-  '..TTTTTRRTTTTT..',
-];
-const BOB_COLORS = {
-  H: a.hair, S: a.skin, s: a.skinShade, E: '#141414', W: '#fafafa', K: '#3b2a20',
-  G: a.hasGlasses ? '#6f6f6f' : a.skin, // a touch lighter than in-game so it reads as metal at icon size
-  B: a.hasMustache !== false ? a.beard : a.skin, b: a.hasBeard ? (a.stubble || a.beard) : a.skin,
-  T: a.shirt, t: a.shirtShade, R: a.inner || a.shirtShade,
-};
 
-// Noga: curls around the face, rosy cheeks, smile, the lace neckline + a pink button
-const n = PERSONAS.noga.appearance;
-const NOGA_MAP = [
-  '.....hHHHHh.....',
-  '...hHHHHHHHHh...',
-  '..HHHHHHHHHHHH..',
-  '..HHHSSSSSSHHH..',
-  '.hHHSSSSSSSSHHh.',
-  '.HHsSSSSSSSSsHH.',
-  '.HHSSESSSSESSHH.',
-  'hHHSSSSssSSSSHHh',
-  'HHHpSSSSSSSSpHHH',
-  'HHHSSLWWWWLSSHHH',
-  'hHHHsSSLLSSsHHHh',
-  '.HhHH.SSSS.HHhH.',
-  'hHHTTTRRRRTTTHHh',
-  'HHTTTTTTTTTTTTHH',
-  'HHTTTTTKTTTTTTHH',
-  'HTTTTTTTTTTTTTTH',
-];
-const NOGA_COLORS = { H: n.hair, h: n.hairShine, S: n.skin, s: n.skinShade, E: '#141414', W: '#fafafa', p: n.blush, L: n.lips, T: n.dress, R: n.inner, K: n.buttons };
-let MAP = BOB_MAP, COLORS = BOB_COLORS;
+// sprite.js draws on a canvas: a stand-in that just keeps the pixels
+const doc = { createElement: () => { const c = { width: 0, height: 0 }; c.getContext = () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: (d) => { c.data = d.data; } }); return c; } };
+const Sprite = new Function('document', `${fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'sprite.js'), 'utf8')};return Sprite`)(doc);
+function figure(look) { let c; Sprite.draw({ drawImage: (img) => { c = img; } }, 0, 0, look, { scale: 1 }); return c; }
 
+// a square of the figure, `side` cells wide around his middle, from row `y0` down. Small sizes get the face alone.
+const NEAR = { side: 32, y0: 22 }, FAR = { side: 42, y0: 22 };
+let fig = null;
 function rgba(size) {
-  const k = size / 16;
+  const { side, y0 } = size < 48 ? NEAR : FAR, x0 = 28 - side / 2;
+  const whole = size >= side ? Math.floor(size / side) * side : size, pad = Math.floor((size - whole) / 2), k = side / whole; // whole pixels per cell when it fits
   const buf = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const c = COLORS[MAP[Math.floor(y / k)][Math.floor(x / k)]];
-    if (!c) continue;
-    const n = parseInt(c.slice(1), 16), i = (y * size + x) * 4;
-    buf[i] = n >> 16; buf[i + 1] = (n >> 8) & 255; buf[i + 2] = n & 255; buf[i + 3] = 255;
+  for (let y = 0; y < whole; y++) for (let x = 0; x < whole; x++) {
+    let r = 0, g = 0, b = 0, al = 0, sum = 0; const N = 8; // average what falls in this pixel (when shrinking, dark lines count more: eyes, glasses)
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const q = (Math.floor(y0 + (y + (j + 0.5) / N) * k) * fig.width + Math.floor(x0 + (x + (i + 0.5) / N) * k)) * 4;
+      if (!fig.data[q + 3]) continue;
+      const w = k > 1 && fig.data[q] + fig.data[q + 1] + fig.data[q + 2] < 230 ? 3 : 1;
+      r += fig.data[q] * w; g += fig.data[q + 1] * w; b += fig.data[q + 2] * w; sum += w; al++;
+    }
+    if (!al) continue;
+    const p = ((y + (size - whole - pad)) * size + x + pad) * 4;
+    buf[p] = r / sum; buf[p + 1] = g / sum; buf[p + 2] = b / sum; buf[p + 3] = Math.round(255 * al / (N * N));
   }
   return buf;
 }
@@ -100,9 +69,10 @@ function ico(sizes) {
 
 const out = path.join(ROOT, 'assets');
 fs.mkdirSync(out, { recursive: true });
-for (const [name, map, colors] of [['bob', BOB_MAP, BOB_COLORS], ['noga', NOGA_MAP, NOGA_COLORS]]) {
-  MAP = map; COLORS = colors;
+for (const [name, look] of [['bob', a], ['noga', PERSONAS.noga.appearance]]) {
+  fig = figure(look);
   fs.writeFileSync(path.join(out, `${name}.png`), png(256));
-  fs.writeFileSync(path.join(out, `${name}.ico`), ico([16, 32, 48, 256]));
+  fs.writeFileSync(path.join(out, `${name}.ico`), ico([16, 20, 24, 32, 48, 64, 256]));
+  if (process.env.ICON_TEST) for (const z of [16, 20, 24, 32]) fs.writeFileSync(path.join(process.env.ICON_TEST, `${name}-${z}.png`), png(z));
   console.log(`wrote assets/${name}.png + assets/${name}.ico`);
 }
