@@ -1,5 +1,5 @@
 // Search that shows results INSIDE Bob instead of opening a website:
-//  - files: Everything (es.exe) if available, otherwise the Windows Search index
+//  - files: Everything if it's there, otherwise Bob's own list of every drive (fileindex.js) + the Windows Search index
 //  - apps:  Start-menu apps (incl. Store apps)
 //  - web:   Gemini answer (+ Google Search grounding when the model allows it on the free tier)
 //  - youtube: video list from the YouTube results page
@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { config } = require('../config');
+const fileindex = require('./fileindex');
 
 // ---------------- persistent PowerShell (Windows index + Start apps) ----------------
 const PS_SCRIPT = String.raw`
@@ -60,7 +61,7 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     $q = $line | ConvertFrom-Json
     if ($q.kind -eq 'everything') {
       if (-not $ev) { $ev = New-Object BobEv }
-      $r = $ev.Query(($q.words -join ' '), 300)
+      $r = $ev.Query(($q.words -join ' '), 600)
       if ($r -eq $null) { $out = @([pscustomobject]@{ none = 1 }) }
       else { $out = @($r | ForEach-Object { [pscustomobject]@{ path = $_.Substring(2); dir = $_.StartsWith('D|') } }) }
     } elseif ($q.kind -eq 'files') {
@@ -131,8 +132,13 @@ function everything(ws) {
 
 // Everything (running in the tray) over its IPC: all drives, newest first; null if Everything isn't running
 async function everythingIpc(ws) {
-  const r = await psRun({ kind: 'everything', words: ws });
-  if (!r.length || r[0].none || r[0].error) return r.length && !r[0].none && !r[0].error ? r : (r[0]?.none || r[0]?.error ? null : []);
+  // it answers with the first few hundred names it has, so each drive is asked by itself
+  const r = [];
+  for (const d of await fileindex.drives()) {
+    const part = await psRun({ kind: 'everything', words: [...ws, d.slice(0, 2)] });
+    if (part[0]?.none || part[0]?.error) return null;
+    r.push(...part);
+  }
   return r.filter((f) => f.path && !NOISE.test(f.path)).map((f) => {
     let st = null; try { st = fs.statSync(f.path); } catch {}
     return { path: f.path, at: st?.mtime, size: f.dir ? null : st?.size, kind: f.dir ? 'folder' : '' };
@@ -162,24 +168,42 @@ const opened = { paths: new Set(), apps: new Set(), urls: new Set() };
 let last = []; // last result list (voice: "افتح رقم 2")
 
 // Everything installed but only its service running (e.g. it didn't start at login): start the app itself
-// quietly in the tray, otherwise Bob falls back to the Windows index (which only covers C:)
+// quietly in the tray
+const everythingExe = () => ['C:\\Program Files\\Everything\\Everything.exe', 'C:\\Program Files (x86)\\Everything\\Everything.exe'].find((p) => fs.existsSync(p));
 let evStarted = 0;
 function startEverything() {
   if (Date.now() - evStarted < 5 * 60e3) return false;
-  const exe = ['C:\\Program Files\\Everything\\Everything.exe', 'C:\\Program Files (x86)\\Everything\\Everything.exe'].find((p) => fs.existsSync(p));
+  const exe = everythingExe();
   if (!exe) return false;
   evStarted = Date.now();
   try { require('child_process').spawn(exe, ['-startup'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); return true; } catch { return false; }
 }
 
+// newest first, but every drive with results gets a place: otherwise the busiest one (C:) fills the list
+function fair(list, n) {
+  const by = new Map();
+  for (const f of list) { const d = f.path[0].toUpperCase(); if (!by.has(d)) by.set(d, []); by.get(d).push(f); }
+  const keep = new Set([...by.values()].flatMap((l) => l.slice(0, Math.floor(n / 2 / by.size))));
+  for (const f of list) { if (keep.size >= n) break; keep.add(f); }
+  return list.filter((f) => keep.has(f));
+}
+
 async function files(q) {
-  const ws = words(q); if (!ws.length) return { list: [], engine: '' };
+  const ws = words(q); if (!ws.length) return { list: [], engine: '', done: true };
   let list = await everything(ws), engine = 'Everything';
   if (!list) list = await everythingIpc(ws);
-  if (!list && startEverything()) { await new Promise((r) => setTimeout(r, 2500)); list = await everythingIpc(ws); } // installed but not running -> start it (tray) and ask again
-  if (!list) { list = await psRun({ kind: 'files', words: ws }); engine = 'فهرس ويندوز'; }
-  list = (list || []).filter((f) => f.path && !f.error && !NOISE.test(f.path)).slice(0, 25);
-  return { list, engine };
+  // installed but not running -> start it (tray) and ask again until it answers
+  if (!list && startEverything()) for (let i = 0; i < 5 && !list; i++) { await new Promise((r) => setTimeout(r, 1500)); list = await everythingIpc(ws); }
+  let done = true;
+  if (!list) { // the Windows index is quick and fresh but only knows some folders on C:, Bob's list has every drive
+    const [win, own] = await Promise.all([psRun({ kind: 'files', words: ws }), fileindex.find(ws).catch(() => ({ list: [], done: true }))]);
+    const seen = new Set(), at = (f) => (typeof f.at === 'number' ? f.at : Number(/Date\((-?\d+)/.exec(f.at)?.[1]) || Date.parse(f.at) || 0);
+    list = [...own.list, ...win].filter((f) => { const k = String(f.path || '').toLowerCase(); return k && !seen.has(k) && seen.add(k); }).sort((a, b) => at(b) - at(a));
+    engine = 'كل الهاردات'; done = own.done;
+  }
+  list = (list || []).filter((f) => f.path && !f.error && !NOISE.test(f.path));
+  list = fair(list, 25);
+  return { list, engine, done };
 }
 async function apps(q) {
   const ws = words(q); if (!ws.length) return [];
@@ -195,8 +219,8 @@ async function local(q) {
     rows.push({ icon: ICON(x.path, x.kind), label: path.basename(x.path) || x.path, sub: path.dirname(x.path), value: day(x.at), open: { kind: 'path', target: x.path }, reveal: true, title: `${x.path}${x.size ? ` · ${size(x.size)}` : ''}` });
   }
   last = rows;
-  if (!rows.length) return [{ text: `📁 ملقتش حاجة باسم "${q}" على الجهاز`, sub: f.engine ? `دورت في ${f.engine}` : '' }];
-  return [{ kind: 'list', title: `📁 "${q}" على الجهاز`, rows, foot: `${rows.length} نتيجة · ${f.engine || ''}${f.engine === 'فهرس ويندوز' ? ' (نزّل es.exe لـ Everything علشان يبقى أسرع وأشمل)' : ''}` }];
+  if (!rows.length) return [{ text: `📁 ملقتش حاجة باسم "${q}" على الجهاز`, sub: !f.done ? 'لسه بجهّز قايمة الملفات، جرّب تاني كمان شوية' : f.engine ? `دورت في ${f.engine}` : '' }];
+  return [{ kind: 'list', title: `📁 "${q}" على الجهاز`, rows, foot: `${rows.length} نتيجة · ${f.engine || ''}${f.done ? '' : ' · لسه بكمّل باقي الملفات'}` }];
 }
 
 // ---------------- YouTube (no key: reads the public results page) ----------------
@@ -289,4 +313,6 @@ function canOpen(kind, target) {
 }
 const textOf = (rows, n = 6) => rows.slice(0, n).map((r, i) => `${i + 1}. ${r.label}${r.sub ? ` (${r.sub})` : ''}`).join('\n');
 
-module.exports = { warm: () => apps('bob'), apps, local, youtube, answer, canOpen, last: () => last, textOf, hasEverything: () => Boolean(esPath()) };
+const prepare = () => { if (everythingExe()) startEverything(); else fileindex.refresh().catch(() => {}); };
+
+module.exports = { prepare, fair, warm: () => apps('bob'), apps, local, youtube, answer, canOpen, last: () => last, textOf, hasEverything: () => Boolean(esPath()) };

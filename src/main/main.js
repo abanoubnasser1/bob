@@ -820,6 +820,7 @@ app.whenReady().then(() => {
   setInterval(musicLoop, 8000);
   setTimeout(emailLoop, 45e3); setInterval(emailLoop, (config.email.checkEveryMinutes || 4) * 60e3);
   setTimeout(hourlyLoop, 90e3); setInterval(hourlyLoop, 3600e3);
+  setTimeout(() => search.prepare(), 90e3); // the list of files, so the first search is quick
   setInterval(waterLoop, 60e3);
   setInterval(plantsLoop, 10 * 60e3); setTimeout(plantsLoop, 3 * 60e3);
   reminders.start();
