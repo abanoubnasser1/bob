@@ -1,13 +1,9 @@
 Bob & Noga, two pixel-art assistants who live on your Windows desktop. Full installer for 64-bit Windows.
 
 **In this release**
-- Bob and Noga are redrawn from scratch: bigger heads, bigger eyes, and new drawings for every pose and outfit.
-- From now on Bob tells you when there's a new version and can update himself.
-- Two screens: the house shows only on Bob's screen, windows on the other one don't send him away, and you can pick his screen in the settings.
-- Clicks from a mouse shared over the network (KM) now reach him.
-- Updating no longer removes his shortcuts or the "start with Windows" entry.
-- The house picture no longer fails to save now and then.
+- New icons for Bob and Noga, taken from their new look: on the desktop, in the Start menu, next to the clock and in the installer.
+- The small icon next to the clock is drawn for its own size, so the face stays clear.
 
-**Installation:** download `Bob-Noga-Setup` below and run it. If you already have Bob, install over it: your settings stay.
+**Installation:** if you have 0.1.5, Bob will offer you the update himself. Otherwise download `Bob-Noga-Setup` below and run it, over the old version if you have one: your settings stay.
 
-The file isn't code-signed, so Windows may show a SmartScreen warning.
+The file isn't code-signed, so Windows may show a SmartScreen warning or, with Smart App Control on, refuse it for a while after a release.

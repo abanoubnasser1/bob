@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, nativeImage, session, desktopCapturer, Notification, globalShortcut, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, session, desktopCapturer, Notification, globalShortcut, clipboard } = require('electron');
 const path = require('path');
 const { config, store, who, ownerName, you, CONFIG_FILE, packaged } = require('./config');
 const briefing = require('./briefing');
@@ -764,8 +764,8 @@ async function runUpdate() {
 }
 
 function createTray() {
-  // assets/bob.png is 256px = exactly 16x the pixel map, so it shrinks to 16px without blur.
-  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  // the .ico has its own small drawings, Windows picks the one that fits the screen's scale
+  tray = new Tray(path.join(__dirname, '..', '..', 'assets', `${who.id}.ico`));
   tray.setToolTip(who.en);
   const menu = () => Menu.buildFromTemplate([
     { label: 'الملخص دلوقتي', click: () => greet() },
