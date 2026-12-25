@@ -205,4 +205,11 @@ async function saveDraft(mail, body) {
   });
 }
 
-module.exports = { recentImportant, findImportant, saveDraft, configured: () => accounts().length > 0, unread, triage, cleanJunk, fresh };
+// can we get in with these? (before the settings save them) - a mailbox that only allows POP3 is fine too
+async function test(acc) {
+  let t;
+  const late = new Promise((_r, no) => { t = setTimeout(() => no(new Error('timeout')), 25e3); });
+  try { await Promise.race([withClient(acc, async () => true), late]); } catch (e) { if (!NO_IMAP.test(`${e.responseText || ''} ${e.message || ''}`)) throw e; } finally { clearTimeout(t); }
+}
+
+module.exports = { test, recentImportant, findImportant, saveDraft, configured: () => accounts().length > 0, unread, triage, cleanJunk, fresh };

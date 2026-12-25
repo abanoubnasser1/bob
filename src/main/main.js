@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, session, desktopCapturer, Notification, globalShortcut, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, session, desktopCapturer, Notification, globalShortcut, clipboard, powerMonitor } = require('electron');
 const path = require('path');
 const { config, store, who, ownerName, you, CONFIG_FILE, packaged } = require('./config');
 const briefing = require('./briefing');
@@ -52,6 +52,25 @@ let win, tray;
 const send = (ch, data) => win && !win.isDestroyed() && win.webContents.send(ch, data);
 music.init(send);
 const say = (pages, opts = {}) => send('bob:say', { pages: [].concat(pages).map((p) => (typeof p === 'string' ? { text: p } : p)), ...opts });
+
+// Messages he starts by himself (mail, water, goals...). They never push away what you're reading: they wait in
+// line, and stay in the list of messages. While it's quiet (focus, a game, "leave me for an hour") they're only kept.
+// urgent: your own reminders, the battery - they always get through. low: only kept. ping: skipped when it's quiet.
+const quietNow = () => (gaming.active ? 'gaming' : Date.now() < (store.get('quietUntil') || 0) ? 'hour' : focus.state?.phase === 'focus' ? 'focus' : null);
+const quietState = () => ({ reason: quietNow(), until: store.get('quietUntil') || 0 });
+function notify(pages, { level = 'normal', mood, voice } = {}) {
+  const q = quietNow();
+  if (level === 'ping' && q) return;
+  const keep = level === 'low' || (level === 'urgent' ? q === 'gaming' : Boolean(q)); // in a game he's hidden: an urgent one is said, and waits
+  if (voice && level !== 'low' && (!q || level === 'urgent')) speak(voice, level === 'urgent');
+  say(pages, { mood: keep ? undefined : mood, notice: level, keep });
+}
+let lastQuiet = '';
+function checkQuiet() { // tell the window when it starts / ends
+  const s = quietState(), k = `${s.reason}${s.reason === 'hour' ? s.until : ''}`;
+  if (k !== lastQuiet) { lastQuiet = k; send('bob:quiet', s); }
+}
+setInterval(checkQuiet, 5000);
 
 // Bob's screen: the one picked in the settings while it's plugged in, otherwise the primary one
 const bobDisplay = () => screen.getAllDisplays().find((d) => d.id === settings.get('screen')) || screen.getPrimaryDisplay();
@@ -172,7 +191,7 @@ async function lookAtScreen(question) {
 // ---- assistant: reminders, memory, weather, PC health, reply drafts, clipboard ----
 const fmtList = (list) => list.map((r, i) => `${i + 1}. ${r.text} - ${reminders.when(r.at)}`).join('\n');
 async function draftReply({ who, key, style, points, ask } = {}) {
-  if (!email.configured()) return 'الإيميلات لسه مش متظبطة في config.json';
+  if (!email.configured()) return 'لسه مفيش إيميل متوصل - ضيفه من الإعدادات';
   const mail = email.findImportant(key || who);
   if (!mail) return who ? `مش لاقي إيميل مهم من "${who}" في آخر ٣ أيام` : 'مفيش إيميلات مهمة لسه أرد عليها';
   if (ask && !style) {
@@ -217,7 +236,7 @@ function warmVoice() {
   if (!settings.get('briefingVoice') || gaming.active) return;
   const n = ownerName();
   const lines = [
-    settings.get('waterOn') && 'وقت المية! يلا نشرب كوباية سوا',
+    settings.get('waterOn') && settings.get('waterVoice') && 'وقت المية! يلا نشرب كوباية سوا',
     config.plants?.on && you('الزرع عطشان! تعالى نسقيه سوا', 'الزرع عطشان! تعالي نسقيه سوا'),
     ...['صباح الخير', 'مساء الخير'].map((g) => `${g} يا ${n}! ${you('أنا معاك لو احتجت أي حاجة', 'أنا معاكي لو احتجتي أي حاجة')}`),
   ];
@@ -233,7 +252,7 @@ function dictate(mode) {
   if (voice.active) voice.stop();
   dictating = mode;
   win?.showInactive();
-  send('bob:dictate', { on: true, mode, hotkey: dictKeys()[mode] });
+  send('bob:dictate', { on: true, mode, hotkey: hotkeys()[mode] });
 }
 ipcMain.handle('bob:dictated', async (_e, wav) => {
   const mode = dictating; dictating = null;
@@ -255,14 +274,29 @@ async function enhanceSelection() {
   enhancing = true;
   try {
     const sel = (await keys.selection(own)).trim();
-    if (!sel) { say(`✨ حدد البرومبت الأول (Ctrl+A مثلاً) وبعدين دوس ${dictKeys().prompt}`); return; }
+    if (!sel) { say(`✨ حدد البرومبت الأول (Ctrl+A مثلاً) وبعدين دوس ${keyName(hotkeys().prompt)}`); return; }
     say({ text: '✨ بحسّن البرومبت...', sub: sel.slice(0, 80) });
     const r = await writer.enhancePrompt(sel);
     await keys.type(r.text, own);
     say({ text: `✨ حسّنت البرومبت${tokenNote(r)}`, sub: 'اتحط مكان القديم - لو مش عاجبك Ctrl+Z', actions: [{ id: 'copy', input: { text: sel }, label: 'انسخ الأصلي' }] });
   } catch (e) { say(`✨ مقدرتش أحسّن البرومبت: ${e.message}`); } finally { enhancing = false; }
 }
-const dictKeys = () => ({ type: 'Control+Alt+D', translate: 'Control+Alt+T', prompt: 'Control+Alt+P', ...(config.dictation?.hotkeys || {}) });
+// ---- shortcuts that work from anywhere: yours (settings) > config.json > these ----
+const HOTKEYS = { voice: () => toggleVoice(), type: () => dictate('type'), translate: () => dictate('translate'), prompt: () => enhanceSelection() };
+const hotkeys = () => ({ type: 'Control+Alt+D', translate: 'Control+Alt+T', prompt: 'Control+Alt+P', ...(config.dictation?.hotkeys || {}), voice: config.voice?.hotkey || 'Control+Shift+Space', ...(settings.get('hotkeys') || {}) });
+const keyName = (k) => String(k || '').replace(/Control/g, 'Ctrl');
+let hotTaken = {}; // the ones another program is holding
+function bindHotkeys() {
+  globalShortcut.unregisterAll(); hotTaken = {};
+  const now = hotkeys();
+  for (const id of Object.keys(HOTKEYS)) { let ok = false; try { ok = globalShortcut.register(now[id], HOTKEYS[id]); } catch {} if (!ok) hotTaken[id] = true; }
+}
+function warnHotkeys() { // once per shortcut, not on every start
+  const now = hotkeys(), names = Object.keys(hotTaken).map((id) => now[id]), told = store.get('hotTold') || [];
+  const neu = names.filter((n) => !told.includes(n)); if (!neu.length) return;
+  store.set('hotTold', [...told, ...neu]);
+  notify({ text: `⌨️ فيه برنامج تاني واخد ${neu.map(keyName).join(' و ')}، فالاختصار ده مش هيشتغل معايا. ${you('تقدر تختار', 'تقدري تختاري')} غيره من الإعدادات ← الاختصارات.` });
+}
 const handlers = {
   plants_done: async () => { store.set('plantsWatered', Date.now()); return '🌿 تسلم إيدك! الزرع مبسوط'; },
   plants_later: async () => 'ماشي، هفكرك كمان شوية 🪴',
@@ -330,7 +364,7 @@ const handlers = {
   bob_self: async ({ action } = {}) => {
     if (action === 'quit') { setTimeout(() => app.quit(), 2500); return 'ماشي... سلام 👋 (افتحني تاني من الاختصار)'; }
     setTimeout(() => { voice.stop(); win?.hide(); }, 2500);
-    return 'هستخبى 🙈 لو عايزني دوس على أيقونتي جنب الساعة أو Ctrl+Shift+Space';
+    return 'هستخبى 🙈 لو عايزني دوس على أيقونتي جنب الساعة أو ' + keyName(hotkeys().voice);
   },
   find_files: async ({ query }) => { const r = await search.local(query); say(r); return r[0].rows ? `لقيت:\n${search.textOf(r[0].rows)}` : r[0].text; },
   youtube: async ({ query }) => { const r = await search.youtube(query); say(r); return r[0].rows ? `فيديوهات:\n${search.textOf(r[0].rows)}` : r[0].text; },
@@ -346,7 +380,7 @@ const handlers = {
   },
   football: async () => pagesToText([...(await briefing.fixturesPage()), ...(await briefing.footballPages())]),
   news: async () => pagesToText(await briefing.newsPages()),
-  emails: async () => (email.configured() ? pagesToText(await briefing.emailPages()) : 'الإيميلات لسه مش متظبطة في config.json (email.accounts)'),
+  emails: async () => (email.configured() ? pagesToText(await briefing.emailPages()) : 'الإيميلات لسه مش متوصلة - ضيف إيميل من الإعدادات'),
   // items = exactly the mails on the page whose button was pressed; asked by voice / text -> the last ones he sorted
   clean_emails: async ({ items } = {}) => { const n = await email.cleanJunk(Array.isArray(items) ? items : undefined); pageCache.drop('emails'); pageCache.without('briefing', (p) => p.action?.id === 'clean_emails'); return `🧹 نقلت ${n} إيميل للـ Trash`; },
   free_games: async () => pagesToText(await freeGamesNow()),
@@ -377,6 +411,11 @@ const handlers = {
     if (on === false || (on == null && focus.state)) { focus.stop(); return '✋ وقفت وضع التركيز'; }
     focus.start(minutes || settings.get('focusMinutes')); return `🍅 يلا نركز ${focus.state.minutes} دقيقة - هقعد على اللابتوب جنبك، ولو فتحت يوتيوب هزعقلك 😤`;
   },
+  quiet: async ({ on, minutes } = {}) => {
+    const go = on == null ? quietNow() !== 'hour' : on;
+    store.set('quietUntil', go ? Date.now() + Math.max(5, Math.min(720, Number(minutes) || 60)) * 60e3 : 0); checkQuiet();
+    return go ? `🌙 ماشي، ساكت لحد ${new Date(store.get('quietUntil')).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })} - ${you('هتلاقي', 'هتلاقي')} الرسايل مستنياك${you('', 'ي')}` : '👋 رجعت! لو فيه حاجة جديدة هقولك';
+  },
   note: async ({ text }) => { notes.create(text || ''); return '📝 فتحتلك نوتة جديدة'; },
   drank: async () => {
     const day = new Date().toISOString().slice(0, 10);
@@ -398,17 +437,24 @@ const PAGES = {
   subscriptions: () => briefing.subsPage(),
   weekly: () => weekly.recap(),
   news: () => pageCache.get('news', 20 * 60e3, () => briefing.newsPages()),
-  emails: async () => (email.configured() ? pageCache.get('emails', 2 * 60e3, briefing.emailPages) : [{ text: 'الإيميلات لسه مش متظبطة في config.json (email.accounts)' }]),
+  emails: async () => (email.configured() ? pageCache.get('emails', 2 * 60e3, briefing.emailPages) : [{ text: '📭 لسه مفيش إيميل متوصل. ضيفه من الإعدادات ← المفاتيح والإيميلات', actions: [{ id: 'setup_accounts', label: 'ضيف إيميل' }] }]),
 };
 
 // ---------- IPC ----------
 ipcMain.on('bob:interactive', (_e, on) => win?.setIgnoreMouseEvents(!on, { forward: true }));
-ipcMain.handle('bob:config', () => ({ persona: { id: who.id, name: who.name, en: who.en, female: who.female }, owner: { name: ownerName(), female: config.owner?.gender === 'f' }, pets: config.pets || null, appearance: config.appearance, teams: config.football.teams, behaviour: config.behaviour, brain: brain.enabled(), search: { ...(config.search || {}), default: settings.get('searchSource') }, house: { x: config.house?.x ?? null }, settings: settings.all() }));
+ipcMain.handle('bob:config', () => ({ persona: { id: who.id, name: who.name, en: who.en, female: who.female }, owner: { name: ownerName(), female: config.owner?.gender === 'f' }, pets: config.pets || null, appearance: config.appearance, teams: config.football.teams, behaviour: config.behaviour, brain: brain.enabled(), search: { ...(config.search || {}), default: settings.get('searchSource') }, house: { x: config.house?.x ?? null }, settings: settings.all(), hotkeys: hotkeys(), quiet: quietState() }));
+const oops = (e) => (/fetch failed|timeout|timed out|aborted|network|ENOTFOUND|ECONN/i.test(`${e.message} ${e.code || ''}`) ? 'مش عارف أوصل للنت دلوقتي، جرّب كمان شوية 📡' : `حصلت مشكلة: ${e.message}`);
+let asking = null;
+ipcMain.on('bob:cancel', () => { if (asking) asking.off = true; });
 ipcMain.handle('bob:ask', async (_e, text) => {
   readingBriefing = false; ownBubble = false;
-  try { const r = await brain.ask(text, handlers); return readingBriefing || ownBubble ? null : r; } catch (e) { return `حصلت مشكلة: ${e.message}`; } // reading the briefing: the reader is the answer
+  const run = asking = { off: false };
+  // the same tools, but the window hears what he's doing, and nothing new starts after you cancel
+  const tools = new Proxy(handlers, { get: (t, k) => (typeof t[k] !== 'function' ? t[k] : async (a) => { if (run.off) throw new Error('المستخدم لغى الطلب'); send('bob:doing', k); return t[k](a); }) });
+  try { const r = await brain.ask(text, tools); return run.off || readingBriefing || ownBubble ? null : r; } catch (e) { return oops(e); } // reading the briefing: the reader is the answer
 });
 ipcMain.handle('bob:action', async (_e, action) => {
+  if (action.id === 'setup_accounts') { send('bob:game', 'accounts'); return null; }
   if (action.id === 'update') { runUpdate(); return null; }
   if (action.id === 'update_later') { store.set('updateSkip', { version: updateFound?.version, until: Date.now() + 24 * 3600e3 }); return 'ماشي، هفكرك بكرة 👌'; }
   try {
@@ -418,7 +464,7 @@ ipcMain.handle('bob:action', async (_e, action) => {
       return p.length ? p : [{ text: 'مفيش حاجة جديدة دلوقتي' }];
     }
     if (handlers[action.id]) return await handlers[action.id](action.input || {});
-  } catch (e) { return `حصلت مشكلة: ${e.message}`; }
+  } catch (e) { return oops(e); }
   return null;
 });
 // the games: scores, today's challenge and gifts are kept in data/state.json
@@ -448,6 +494,7 @@ ipcMain.handle('bob:player', async (_e, { cmd, value } = {}) => {
     else if (cmd === 'shuffle') await music.shuffle(value);
     else if (cmd === 'repeat') await music.repeat(value);
     else if (cmd === 'skip') await music.skip(value);
+    else if (cmd === 'skipad') await music.skipAd();
     else if (cmd === 'play') await music.play(value);
     else if (cmd === 'connect') await spotify.connect();
     else if (cmd === 'stop') await music.stop();
@@ -490,7 +537,33 @@ ipcMain.handle('bob:settings', (_e, { key, value } = {}) => {
   const screens = screenChoices();
   const s = settings.all();
   if (!screens.some((x) => x.id === s.screen)) s.screen = 0; // the picked one is unplugged: he's on the primary
-  return { ...s, screens, spotify: spotify.connected() };
+  return { ...s, screens, spotify: spotify.connected(), hotkeys: hotkeys(), hotTaken, version: app.getVersion() };
+});
+// keys + mailboxes from the settings (accounts.js). The answer never has a key or a password in it
+const accounts = require('./accounts');
+ipcMain.handle('bob:accounts', async (_e, { cmd, value = {} } = {}) => {
+  let error = null;
+  try {
+    if (cmd === 'key') await accounts.setKey(value.name, value.key);
+    else if (cmd === 'mail') await accounts.addMail(value);
+    else if (cmd === 'unmail') accounts.removeMail(value.user);
+    if (cmd === 'mail' || cmd === 'unmail') pageCache.drop('emails');
+  } catch (e) { error = e.message; }
+  return { ...accounts.info(), error };
+});
+ipcMain.handle('bob:hotkey', (_e, { cmd, id, combo } = {}) => {
+  if (cmd === 'pause') { globalShortcut.unregisterAll(); return null; } // while you press the new one
+  let error = null;
+  if (cmd === 'set' && HOTKEYS[id]) {
+    const now = hotkeys(), same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    if (Object.keys(now).some((k) => k !== id && same(now[k], combo))) error = 'الاختصار ده مستخدم عندي في حاجة تانية';
+    else {
+      let ok = false; try { ok = globalShortcut.register(combo, () => {}); } catch {}
+      if (ok) settings.set('hotkeys', { ...settings.get('hotkeys'), [id]: combo }); else error = 'فيه برنامج تاني واخد الاختصار ده';
+    }
+  }
+  bindHotkeys();
+  return { hotkeys: hotkeys(), hotTaken, error };
 });
 ipcMain.on('bob:app', (_e, cmd) => {
   if (cmd === 'config') shell.openPath(CONFIG_FILE);
@@ -511,16 +584,15 @@ async function matchLoop() {
     const weAreHome = [cur.team.espnId, cur.team.sportsDbId].includes(String(m.homeId));
     m.weAreHome = weAreHome;
     const score = `${m.homeScore ?? 0}-${m.awayScore ?? 0}`;
-    if (!lastScore) say(`⚽ ماتش ${cur.team.name} بدأ! ${m.home} × ${m.away}`, { mood: 'hype' });
+    if (!lastScore) notify(`⚽ ماتش ${cur.team.name} بدأ! ${m.home} × ${m.away}`, { mood: 'hype' });
     else if (score !== lastScore && lastScore !== null) {
       const [ph, pa] = lastScore.split('-').map(Number);
       const [h, a] = score.split('-').map(Number);
       const weScored = weAreHome ? h > ph : a > pa;
-      speak(weScored ? `جوووول! ${m.home} ${m.homeScore ?? 0}، ${m.away} ${m.awayScore ?? 0}` : `اتجاب فينا جول. ${m.home} ${m.homeScore ?? 0}، ${m.away} ${m.awayScore ?? 0}`);
-      send('bob:goal', { us: weScored });
-      say(weScored ? `جوووووول! ⚽🔥 ${m.home} ${score} ${m.away}` : `اتجاب فينا جول 😤 ${m.home} ${score} ${m.away}`, { mood: weScored ? 'celebrate' : 'sad' });
+      if (!quietNow()) send('bob:goal', { us: weScored });
+      notify(weScored ? `جوووووول! ⚽🔥 ${m.home} ${score} ${m.away}` : `اتجاب فينا جول 😤 ${m.home} ${score} ${m.away}`, { mood: weScored ? 'celebrate' : 'sad', voice: weScored ? `جوووول! ${m.home} ${m.homeScore ?? 0}، ${m.away} ${m.awayScore ?? 0}` : `اتجاب فينا جول. ${m.home} ${m.homeScore ?? 0}، ${m.away} ${m.awayScore ?? 0}` });
     }
-    if (m.state === 'post' && lastScore) { say(`صفارة النهاية: ${m.home} ${score} ${m.away}`); speak(`خلص الماتش: ${m.home} ${m.homeScore ?? 0}، ${m.away} ${m.awayScore ?? 0}`); }
+    if (m.state === 'post' && lastScore) notify(`صفارة النهاية: ${m.home} ${score} ${m.away}`, { voice: `خلص الماتش: ${m.home} ${m.homeScore ?? 0}، ${m.away} ${m.awayScore ?? 0}` });
     lastScore = score;
     send('bob:match', { team: cur.team, match: m });
   } catch (e) { console.warn('[match]', e.message); }
@@ -540,8 +612,7 @@ async function freeGamesLoop() {
   if (!settings.get('gamesNotify')) return;
   const neu = await freegames.fresh().catch(() => []);
   if (!neu.length) return;
-  speak(neu.length === 1 ? `فيه لعبة ببلاش على ${neu[0].platform}: ${neu[0].title}` : `فيه ${neu.length} ألعاب ببلاش: ${neu.map((g) => g.title).join('، ')}`);
-  say(gamePages(neu), { mood: 'hype' });
+  notify(gamePages(neu), { mood: 'hype', voice: neu.length === 1 ? `فيه لعبة ببلاش على ${neu[0].platform}: ${neu[0].title}` : `فيه ${neu.length} ألعاب ببلاش: ${neu.map((g) => g.title).join('، ')}` });
 }
 
 // New mail -> Windows notification + Bob says who it's from and what it's about.
@@ -552,18 +623,17 @@ async function emailLoop() {
   const r = await email.triage(brain.classifyEmails, neu).catch(() => null);
   if (!r) return;
   pageCache.refresh('emails', briefing.emailPages); // so the emails page is ready when you open it
-  for (const m of r.important.slice(0, 3)) speak(`جالك إيميل من ${m.from || m.fromAddr}: ${m.summary || m.subject}`);
-  if (r.important.length > 3) speak(`وفيه ${r.important.length - 3} إيميلات كمان`);
-  if (r.important.length) say(briefing.emailPagesFrom({ ...r, junk: [], errors: [] }));
-  else if (r.junk.length) say({ text: `📰 جالك ${r.junk.length} إيميل عروض/نشرات - مش مهمين`, action: { id: 'pages', name: 'emails', label: 'وريني' } });
+  const said = [...r.important.slice(0, 3).map((m) => `جالك إيميل من ${m.from || m.fromAddr}: ${m.summary || m.subject}`), ...(r.important.length > 3 ? [`وفيه ${r.important.length - 3} إيميلات كمان`] : [])].join('. ');
+  if (r.important.length) notify(briefing.emailPagesFrom({ ...r, junk: [], errors: [] }), { voice: said });
+  else if (r.junk.length) notify({ text: `📰 جالك ${r.junk.length} إيميل عروض/نشرات - مش مهمين`, action: { id: 'pages', name: 'emails', label: 'وريني' } }, { level: 'low' }); // offers: in the list of messages, no bubble
 }
 
 // Bob tells you out loud (no Windows toasts). Lines that come together (3 new mails...) are joined into
 // one so they don't cut each other off. Quiet while a game is running.
 const speechText = (t) => String(t || '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
 let spoken = [], spokenTimer = null;
-function speak(line) {
-  if (gaming.active || !settings.get('briefingVoice')) return;
+function speak(line, always) {
+  if ((gaming.active && !always) || !settings.get('briefingVoice')) return;
   const t = speechText(line); if (!t) return;
   spoken.push(t);
   clearTimeout(spokenTimer);
@@ -582,13 +652,13 @@ async function musicLoop() {
 async function hourlyLoop() {
   for (const s of await subs.dueReminders().catch(() => [])) {
     const when = s.daysLeft === 0 ? 'النهارده' : s.daysLeft === 1 ? 'بكرة' : `بعد ${s.daysLeft} أيام`;
-    say({ text: `💳 اشتراك ${s.name} هيتجدد ${when}${s.price != null ? ` (${s.price} ${s.currency || 'ج'})` : ''} - لو مش عايزه الغيه قبلها`, action: s.url ? { id: 'open', url: s.url, label: 'افتح صفحة الاشتراك' } : undefined });
+    notify({ text: `💳 اشتراك ${s.name} هيتجدد ${when}${s.price != null ? ` (${s.price} ${s.currency || 'ج'})` : ''} - لو مش عايزه الغيه قبلها`, action: s.url ? { id: 'open', url: s.url, label: 'افتح صفحة الاشتراك' } : undefined });
   }
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: config.owner.timezone }));
   const week = `${now.getFullYear()}-${Math.floor((now - new Date(now.getFullYear(), 0, 1)) / (7 * 864e5))}`;
   if (now.getDay() === (config.weeklyRecapDay ?? 5) && now.getHours() >= 18 && store.get('weeklySent') !== week) {
     store.set('weeklySent', week);
-    say(await weekly.recap(), { mood: 'hype' });
+    notify(await weekly.recap(), { mood: 'hype' });
   }
 }
 
@@ -596,18 +666,16 @@ async function hourlyLoop() {
 // reminders that came due -> bubble + Windows notification + Bob says it
 reminders.on('due', (r) => {
   const late = r.late ? ` (كان المفروض ${reminders.when(r.at)})` : '';
-  say([{ text: `⏰ فكرتك: ${r.text}`, sub: late.trim(), actions: [{ id: 'snooze', input: { id: r.id, minutes: 10 }, label: 'بعد ١٠ دقايق' }, { id: 'snooze', input: { id: r.id, minutes: 60 }, label: 'بعد ساعة' }] }],
-    { mood: 'hype' });
-  speak(`يا ${ownerName()}، ${you('فكرتك', 'فكرتك')}: ${r.text}`);
+  notify([{ text: `⏰ فكرتك: ${r.text}`, sub: late.trim(), actions: [{ id: 'snooze', input: { id: r.id, minutes: 10 }, label: 'بعد ١٠ دقايق' }, { id: 'snooze', input: { id: r.id, minutes: 60 }, label: 'بعد ساعة' }] }],
+    { level: 'urgent', mood: 'hype', voice: `يا ${ownerName()}، فكرتك: ${r.text}` });
 });
 async function healthLoop() {
-  if (gaming.active) return;
   const warn = await pchealth.check().catch(() => []);
-  if (warn[0]) say(warn[0]);
+  if (warn[0]) notify(warn[0]);
 }
 async function batteryLoop() {
   const w = await pchealth.batteryCheck().catch(() => null);
-  if (w) { say(w.text, { mood: w.mood }); speak(w.text); }
+  if (w) notify(w.text, { level: 'urgent', mood: w.mood, voice: w.text });
 }
 // Clipboard helper: copy some text -> a small row of buttons next to Bob (translate / summarize / fix / reply).
 // Nothing leaves the PC until you press one.
@@ -626,7 +694,7 @@ function clipLoop() {
 
 // Noga: "time to water the plants" every few days (config.plants), between 9 in the morning and 9 at night
 function plantsLoop() {
-  if (!config.plants?.on || gaming.active) return;
+  if (!config.plants?.on || quietNow()) return;
   const h = new Date().getHours();
   if (h < 9 || h >= 21) return;
   const last = store.get('plantsWatered') || 0;
@@ -634,22 +702,20 @@ function plantsLoop() {
   const every = (config.plants.everyDays || 3) * 864e5;
   if (Date.now() - last < every || Date.now() - (store.get('plantsAsked') || 0) < 4 * 3600e3) return;
   store.set('plantsAsked', Date.now());
-  speak(you('الزرع عطشان! تعالى نسقيه سوا', 'الزرع عطشان! تعالي نسقيه سوا'));
-  say({ text: '🪴 الزرع عطشان! بقاله كام يوم من غير مية 💧', actions: [{ id: 'plants_done', label: 'سقيته ✅' }, { id: 'plants_later', label: 'بعدين' }] }, { mood: 'water' });
+  notify({ text: '🪴 الزرع عطشان! بقاله كام يوم من غير مية 💧', actions: [{ id: 'plants_done', label: 'سقيته ✅' }, { id: 'plants_later', label: 'بعدين' }] }, { level: 'ping', mood: 'water', voice: you('الزرع عطشان! تعالى نسقيه سوا', 'الزرع عطشان! تعالي نسقيه سوا') });
 }
 
 function waterLoop() {
-  if (!settings.get('waterOn') || gaming.active) return;
+  if (!settings.get('waterOn') || quietNow() || powerMonitor.getSystemIdleTime() > 300) return; // quiet, or you're not at the PC: it comes when you're back
   const last = store.get('lastWater') || 0;
   if (!last) { store.set('lastWater', Date.now()); return; }
   if (Date.now() - last < settings.get('waterEvery') * 60e3) return;
   store.set('lastWater', Date.now());
-  speak('وقت المية! يلا نشرب كوباية سوا');
-  say({ text: '💧 وقت المية! يلا نشرب كوباية سوا 🥤', action: { id: 'drank', label: 'شربت ✅' } }, { mood: 'water' });
+  notify({ text: '💧 وقت المية! يلا نشرب كوباية سوا 🥤', action: { id: 'drank', label: 'شربت ✅' } }, { level: 'ping', mood: 'water', voice: settings.get('waterVoice') && 'وقت المية! يلا نشرب كوباية سوا' });
 }
 
 // Focus mode -> Bob's laptop + timer, and yelling when you open YouTube & co.
-focus.on('change', (s) => send('bob:focus', s));
+focus.on('change', (s) => { send('bob:focus', s); checkQuiet(); });
 focus.on('phase', ({ phase, round, minutes, long }) => {
   if (phase === 'break') say(`🍅 خلصت جلسة ${round}! ${you('خد', 'خدي')} ${minutes} دقايق ${long ? 'راحة طويلة 😌' : 'بريك'} - ${you('قوم اتحرك واشرب', 'قومي اتحركي واشربي')} مية 💧`, { mood: 'celebrate' });
   else say(`⏰ البريك خلص - يلا الجلسة رقم ${round} (${minutes} دقيقة) 💪`, { mood: 'hype' });
@@ -710,7 +776,7 @@ function toggleVoice(on = !voice.active) {
   if (!on) return voice.stop();
   if (gaming.active) return;
   if (!voice.configured()) {
-    return say({ text: '🎙️ علشان أتكلم معاك بالصوت محتاج مفتاح Gemini (ببلاش):\n1. افتح aistudio.google.com/apikey واعمل Create API key\n2. حطه في config.json في "gemini": { "apiKey": "..." }\n3. اقفلني وافتحني تاني', link: 'https://aistudio.google.com/apikey', action: { id: 'open', url: 'https://aistudio.google.com/apikey', label: 'هات المفتاح' } });
+    return say({ text: '🎙️ علشان أتكلم معاك بالصوت محتاج مفتاح Gemini (ببلاش):\n1. افتح aistudio.google.com/apikey واعمل Create API key\n2. حطه في الإعدادات ← المفاتيح والإيميلات', link: 'https://aistudio.google.com/apikey', action: { id: 'open', url: 'https://aistudio.google.com/apikey', label: 'هات المفتاح' } });
   }
   win?.showInactive();
   voice.start(handlers);
@@ -743,7 +809,7 @@ voice.on('turn', () => send('bob:voice', { type: 'turn' }));
 voice.on('tool', (name) => send('bob:voice', { type: 'tool', name }));
 voice.on('error', (e) => {
   if (e === 'goaway') return;
-  const msg = /API key not valid|API_KEY_INVALID/i.test(e) ? 'مفتاح Gemini مش شغال، اتأكد منه في config.json'
+  const msg = /API key not valid|API_KEY_INVALID/i.test(e) ? 'مفتاح Gemini مش شغال، غيّره من الإعدادات ← المفاتيح والإيميلات'
     : /not found|not supported/i.test(e) ? `الموديل "${config.voice?.model || 'gemini-4-live'}" مش متاح، غيّره من config.json (voice.model)`
     : /quota|exhausted|429/i.test(e) ? 'خلصت الحصة المجانية بتاعة Gemini دلوقتي، جرّب بعد شوية'
     : `مش عارف أوصل لـ Gemini: ${e}`;
@@ -760,8 +826,8 @@ async function updateLoop(asked = false) {
   }
   if (!updateFound) { if (asked) say(`انت على آخر إصدار (${app.getVersion()}) ✓`); return; }
   const skip = store.get('updateSkip');
-  if (!asked && (gaming.active || focus.state || (skip?.version === updateFound.version && Date.now() < skip.until))) return;
-  say([{ text: `🎁 نزل إصدار جديد: ${updateFound.version}\nأحدّث نفسي؟ هقفل وأرجع لوحدي، وإعداداتك زي ما هي.`, actions: [{ id: 'update', label: 'حدّث دلوقتي' }, { id: 'update_later', label: 'بعدين' }] }]);
+  if (!asked && ( (skip?.version === updateFound.version && Date.now() < skip.until))) return;
+  (asked ? say : notify)([{ text: `🎁 نزل إصدار جديد: ${updateFound.version}\nأحدّث نفسي؟ هقفل وأرجع لوحدي، وإعداداتك زي ما هي.`, actions: [{ id: 'update', label: 'حدّث دلوقتي' }, { id: 'update_later', label: 'بعدين' }] }]);
 }
 async function runUpdate() {
   if (!updateFound || updating) return;
@@ -789,6 +855,7 @@ function createTray() {
     { label: 'الملخص دلوقتي', click: () => greet() },
     { label: focus.state ? 'إيقاف وضع التركيز 🍅' : 'وضع التركيز 🍅', click: () => handlers.focus({}).then((t) => say(t)) },
     { label: voice.active ? 'اقفل الكلام بالصوت 🎙️' : `كلّم ${who.name} بالصوت 🎙️`, click: () => toggleVoice() },
+    { label: quietNow() === 'hour' ? 'خلاص، ارجع كلّمني 👋' : 'سيبني ساعة 🌙', click: () => handlers.quiet({}).then((t) => say(t)) },
     { label: 'نوتة جديدة 📝', click: () => notes.create() },
     { label: 'الألعاب المجانية دلوقتي 🎮', click: async () => say(await freeGamesNow(), { mood: 'hype' }) },
     { label: gaming.active ? 'إيقاف جيمنج مود' : 'تشغيل جيمنج مود', click: () => handlers.gaming_mode({ on: !gaming.active }).then((t) => say(t)) },
@@ -849,12 +916,7 @@ app.whenReady().then(() => {
   screenWatch.start();
   screenWatch.on('desktop', () => send('bob:desktop', houseOn()));
   setTimeout(() => search.warm(), 20e3); // starts the search helper so the first search is instant
-  const hotkey = config.voice?.hotkey || 'Control+Shift+Space';
-  if (!globalShortcut.register(hotkey, () => toggleVoice())) console.warn('voice hotkey taken:', hotkey);
-  const dk = dictKeys();
-  for (const [k, fn] of [[dk.type, () => dictate('type')], [dk.translate, () => dictate('translate')], [dk.prompt, () => enhanceSelection()]]) {
-    try { if (!globalShortcut.register(k, fn)) console.warn('hotkey taken:', k); } catch (e) { console.warn('hotkey', k, e.message); }
-  }
+  bindHotkeys(); setTimeout(warnHotkeys, 40e3);
   setTimeout(() => keys.warm(), 15e3);
 
   // Bob says what he did, then gets out of the way while the game loads.
