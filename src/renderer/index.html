@@ -62,6 +62,7 @@
     <button id="bubble-close" class="icon-btn" title="اقفل"><svg><use href="#i-x"/></svg></button>
     <div id="bubble-text"></div>
     <div id="bubble-sub"></div>
+    <div id="bubble-age" class="hidden"></div>
     <div id="bubble-actions"></div>
     <div id="bubble-nav">
       <button id="prev" class="icon-btn" title="اللي قبله"><svg><use href="#i-right"/></svg></button>
@@ -99,6 +100,7 @@
       <button data-key="notes" data-card="notes-card" style="--c:#facc15"><svg><use href="#i-note"/></svg><span>نوتة</span></button>
       <button data-key="football" data-pages="football" style="--c:#4ade80"><svg><use href="#i-ball"/></svg><span>كورة</span></button>
       <button data-key="news" data-pages="news" style="--c:#60a5fa"><svg><use href="#i-news"/></svg><span>أخبار</span></button>
+      <button data-key="play" data-card="play-card" style="--c:#a78bfa"><svg><use href="#i-game"/></svg><span>نلعب</span></button>
       <button data-key="screen" data-card="screen-card" style="--c:#22d3ee"><svg><use href="#i-screen"/></svg><span>الشاشة</span></button>
       <button data-key="drink" data-action="drink" style="--c:#38bdf8"><svg><use href="#i-drop"/></svg><span>شربت مية</span></button>
       <button data-key="help" data-card="help-card" style="--c:#fde68a"><svg><use href="#i-bolt"/></svg><span>أقدر أعمل إيه؟</span></button>
@@ -140,6 +142,14 @@
     <div class="sub-head"><b id="help-title"></b><span class="grow"></span><button class="icon-btn close-card" title="اقفل"><svg><use href="#i-x"/></svg></button></div>
     <div id="help-list"></div>
   </div>
+
+  <!-- let's play: games, today's challenge, gifts (play.js) -->
+  <div id="play-card" class="card sub hidden">
+    <div class="sub-head"><button id="play-back" class="icon-btn hidden" title="رجوع"><svg><use href="#i-right"/></svg></button><b id="play-title"></b><span class="grow"></span><button class="icon-btn close-card" title="اقفل"><svg><use href="#i-x"/></svg></button></div>
+    <div id="play-body"></div>
+  </div>
+  <!-- the bar on top during a big game (games.js) -->
+  <div id="hud" class="card hidden"><span id="hud-r"></span><b id="hud-title"></b><span id="hud-time"></span><span id="hud-l"></span><button id="hud-x" class="icon-btn" title="اخرج من اللعبة (Esc)"><svg><use href="#i-x"/></svg></button></div>
 
   <!-- settings -->
   <div id="settings-card" class="card sub hidden">
@@ -185,6 +195,9 @@
 
   <script src="sprite.js"></script>
   <script src="house.js"></script>
+  <script src="snow.js"></script>
+  <script src="games.js"></script>
+  <script src="play.js"></script>
   <script src="bob.js"></script>
 </body>
 </html>

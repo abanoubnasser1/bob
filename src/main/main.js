@@ -196,11 +196,10 @@ async function draftReply({ who, key, style, points, ask } = {}) {
 }
 let ownClip = '';
 // ---- morning: Bob says good morning / evening first, and reads the briefing only when you ask ----
-let brief = null; // { pages, at }
-async function briefingPages(fresh) {
-  if (!fresh && brief && Date.now() - brief.at < 30 * 60e3) return brief.pages;
-  brief = { pages: await briefing.morning(), at: Date.now() };
-  return brief.pages;
+// the slow pages open with their last result at once, and the new one replaces it when it's ready
+const pageCache = require('./services/pagecache').create({ dir: require('./config').DATA_DIR, onFresh: (m) => send('bob:fresh', m) });
+async function briefingPages(fresh) { // up to date (for the voice): waits for a new one when the last is over 30 minutes old
+  return (!fresh && pageCache.fresh('briefing', 30 * 60e3)) || (await pageCache.load('briefing', briefing.morning)).pages;
 }
 function greet() {
   const h = new Date().getHours();
@@ -348,7 +347,8 @@ const handlers = {
   football: async () => pagesToText([...(await briefing.fixturesPage()), ...(await briefing.footballPages())]),
   news: async () => pagesToText(await briefing.newsPages()),
   emails: async () => (email.configured() ? pagesToText(await briefing.emailPages()) : 'الإيميلات لسه مش متظبطة في config.json (email.accounts)'),
-  clean_emails: async () => `🧹 نقلت ${await email.cleanJunk()} إيميل للـ Trash`,
+  // items = exactly the mails on the page whose button was pressed; asked by voice / text -> the last ones he sorted
+  clean_emails: async ({ items } = {}) => { const n = await email.cleanJunk(Array.isArray(items) ? items : undefined); pageCache.drop('emails'); pageCache.without('briefing', (p) => p.action?.id === 'clean_emails'); return `🧹 نقلت ${n} إيميل للـ Trash`; },
   free_games: async () => pagesToText(await freeGamesNow()),
   play_music: async ({ query, source }) => { const r = `🎧 ${await music.play(query, source)}`; musicLoop(); return r; },
   play_mix: async ({ mood, searches }) => { const r = await music.mix(mood || searches || 'music', String(searches || '').split('|').map((x) => x.trim()).filter(Boolean)); musicLoop(); return `🎶 ${r.text}`; },
@@ -368,6 +368,8 @@ const handlers = {
     if (on) { await gaming.enable(null, true); return '🎮 جيمنج مود شغال'; }
     await gaming.disable(); return 'جيمنج مود اتقفل';
   },
+  game: async ({ game } = {}) => { send('bob:game', String(game || 'menu')); return null; }, // a button
+  play_game: async ({ game } = {}) => { ownBubble = true; if (voice.active) setTimeout(() => voice.stop(), 2500); send('bob:game', String(game || 'menu')); return 'فتحت اللعبة 🎮'; },
   prices: async () => pagesToText(await briefing.pricesPage()),
   subscriptions: async () => pagesToText(await briefing.subsPage()),
   weekly: async () => pagesToText(await weekly.recap()),
@@ -389,14 +391,14 @@ const handlers = {
 };
 // Rich pages for the menu buttons (cards / lists in the bubble instead of plain text)
 const PAGES = {
-  briefing: () => briefingPages(),
+  briefing: () => pageCache.get('briefing', 30 * 60e3, briefing.morning),
   games: () => freeGamesNow(),
-  football: async () => [...(await briefing.fixturesPage()), ...(await briefing.footballPages())],
+  football: () => pageCache.get('football', 10 * 60e3, async () => (await Promise.all([briefing.fixturesPage(), briefing.footballPages()])).flat()),
   prices: () => briefing.pricesPage(),
   subscriptions: () => briefing.subsPage(),
   weekly: () => weekly.recap(),
-  news: () => briefing.newsPages(),
-  emails: async () => (email.configured() ? briefing.emailPages() : [{ text: 'الإيميلات لسه مش متظبطة في config.json (email.accounts)' }]),
+  news: () => pageCache.get('news', 20 * 60e3, () => briefing.newsPages()),
+  emails: async () => (email.configured() ? pageCache.get('emails', 2 * 60e3, briefing.emailPages) : [{ text: 'الإيميلات لسه مش متظبطة في config.json (email.accounts)' }]),
 };
 
 // ---------- IPC ----------
@@ -419,13 +421,20 @@ ipcMain.handle('bob:action', async (_e, action) => {
   } catch (e) { return `حصلت مشكلة: ${e.message}`; }
   return null;
 });
-ipcMain.handle('bob:briefing', () => briefingPages(true));
+// the games: scores, today's challenge and gifts are kept in data/state.json
+ipcMain.handle('bob:play', (_e, st) => { if (st && typeof st === 'object') store.set('play', st); return store.get('play') || null; });
+const quiz = require('./services/songquiz');
+ipcMain.handle('bob:quiz', async (_e, { cmd, value } = {}) => {
+  if (!['next', 'replay', 'answer', 'end'].includes(cmd)) return null;
+  try { const r = await quiz[cmd](value); if (cmd !== 'answer') musicLoop(); return r || null; } catch (e) { if (cmd === 'next') quiz.end().catch(() => {}); return { error: e.message }; }
+});
+ipcMain.handle('bob:briefing', () => PAGES.briefing());
 // Bob reads the briefing out loud: pages -> spoken script (Gemini) -> speech (Gemini TTS) as PCM16 base64
 ipcMain.handle('bob:speak-text', (_e, text) => require('./services/tts').speak(String(text || '').slice(0, 1500)).catch((e) => ({ error: e.message })));
 ipcMain.handle('bob:speak-briefing', (_e, pages) => require('./services/tts').briefing(pages));
 ipcMain.handle('bob:briefing-part', (_e, key, i) => require('./services/tts').briefingPart(String(key), Number(i) | 0));
 // Mini music player: run a command, then return the fresh player state (+ error text if it failed).
-ipcMain.handle('bob:queue', () => music.queue().catch((e) => ({ error: e.message })));
+ipcMain.handle('bob:queue', () => quiz.active ? [] : music.queue().catch((e) => ({ error: e.message })));
 ipcMain.handle('bob:lyrics', (_e, track) => require('./services/lyrics').get(track || {}).catch(() => ({ found: false })));
 // the little YouTube / SoundCloud screen reports its state (progress, ended...)
 ipcMain.on('bob:embed-state', (_e, m) => m && typeof m === 'object' && music.onEmbedState(m));
@@ -446,6 +455,7 @@ ipcMain.handle('bob:player', async (_e, { cmd, value } = {}) => {
   } catch (e) { error = e.message; }
   const st = await music.status().catch((e) => ({ state: 'error', error: e.message }));
   if (cmd && cmd !== 'volume') musicLoop();
+  if (quiz.active) return { ...st, title: '؟؟؟', artist: 'خمّن الأغنية', art: null, id: null, error: null }; // no peeking
   return { ...st, error: error || st.error || null };
 });
 // Notes list in the menu: open / hide / delete / new
@@ -541,6 +551,7 @@ async function emailLoop() {
   if (!neu.length) return;
   const r = await email.triage(brain.classifyEmails, neu).catch(() => null);
   if (!r) return;
+  pageCache.refresh('emails', briefing.emailPages); // so the emails page is ready when you open it
   for (const m of r.important.slice(0, 3)) speak(`جالك إيميل من ${m.from || m.fromAddr}: ${m.summary || m.subject}`);
   if (r.important.length > 3) speak(`وفيه ${r.important.length - 3} إيميلات كمان`);
   if (r.important.length) say(briefing.emailPagesFrom({ ...r, junk: [], errors: [] }));
@@ -561,6 +572,7 @@ function speak(line) {
 
 async function musicLoop() {
   const np = await music.nowPlaying().catch(() => null);
+  if (quiz.active) { send('bob:music', np && { id: 'quiz', playing: np.playing, title: '', artist: '', art: null, mood: null }); return; } // the song game: he dances, and gives nothing away
   if (np?.playing) np.mood = await vibe.moodOf(np, () => (np.artistId ? spotify.artistGenres(np.artistId) : [])).catch(() => null);
   weekly.logMusic(np, 8000);
   send('bob:music', np);
@@ -648,7 +660,7 @@ focus.on('distracted', ({ site }) => {
   say(lines[Math.floor(Math.random() * lines.length)], { mood: 'angry' });
 });
 
-// Global mouse clicks (only clicks + positions, no keyboard): lets Bob notice you clicked
+// Global mouse clicks (only clicks + positions): lets Bob notice you clicked
 // somewhere else and duck behind the taskbar. Optional - Bob works without it.
 function startClickWatcher() {
   let hook;
@@ -658,6 +670,12 @@ function startClickWatcher() {
     const p = screen.screenToDipPoint({ x: e.x, y: e.y }); // hook reports physical pixels
     const b = win.getBounds();
     send('bob:click', { x: p.x - b.x, y: p.y - b.y });
+  });
+  // typing: he drums along. Only "a key was pressed" leaves this function - which key is never read, kept or sent
+  let keyAt = 0;
+  hook.on('keydown', () => {
+    const t = Date.now(); if (t - keyAt < 70 || !win || win.isDestroyed() || !win.isVisible() || gaming.active || settings.get('typing') === false) return;
+    keyAt = t; send('bob:typing');
   });
   hook.start();
   app.on('before-quit', () => { try { hook.stop(); } catch {} });

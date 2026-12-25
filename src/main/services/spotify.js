@@ -227,11 +227,18 @@ async function search(query, limit = 5) {
   return (r.tracks?.items || []).map((t) => ({ source: 'spotify', id: t.id, uri: t.uri, title: t.name, artist: t.artists.map((a) => a.name).join(', '),
     art: t.album?.images?.at(-1)?.url || null, duration: t.duration_ms || 0, url: t.external_urls?.spotify }));
 }
-async function playUri(uri) {
+async function playUri(uri, at = 0) {
   const device = await ensureDevice();
   await api('PUT', `/me/player/repeat?state=off&device_id=${device}`).catch(() => {});
-  await api('PUT', `/me/player/play?device_id=${device}`, { uris: [uri] });
+  await api('PUT', `/me/player/play?device_id=${device}`, { uris: [uri], ...(at ? { position_ms: Math.round(at) } : {}) });
+}
+// where the music is right now / carry on from there (the song game borrows the player for a minute)
+async function snapshot() { const s = await state(); return s?.is_playing && s.item ? { uri: s.item.uri, context: s.context?.uri || null, at: s.progress_ms || 0 } : null; }
+async function restore(s) {
+  if (!s) return; const device = await ensureDevice(), go = (b) => api('PUT', `/me/player/play?device_id=${device}`, { ...b, position_ms: s.at });
+  if (s.context) { try { return await go({ context_uri: s.context, offset: { uri: s.uri } }); } catch {} }
+  await go({ uris: [s.uri] });
 }
 async function pauseQuiet() { const s = await state(); if (s?.is_playing) await api('PUT', '/me/player/pause').catch(() => {}); }
 
-module.exports = { search, playUri, pauseQuiet, configured, connected, connect, play, pause, next, previous, toggle, volume, status, nowPlaying, artistGenres, shuffle, repeat, queue, skip };
+module.exports = { snapshot, restore, search, playUri, pauseQuiet, configured, connected, connect, play, pause, next, previous, toggle, volume, status, nowPlaying, artistGenres, shuffle, repeat, queue, skip };

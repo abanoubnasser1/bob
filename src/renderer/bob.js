@@ -1,4 +1,4 @@
-/* global Sprite */
+/* global Sprite, Snow, Games, Play */
 // Bob's behaviour: stays in his spot (standing / sitting with coffee), can be picked up and dropped,
 // watches matches, listens to music, focus mode on his laptop, talks.
 (async () => {
@@ -123,7 +123,7 @@
   const RD = { on: false, paused: false, i: -1, later: null, timer: null }; // reader: caption + pause / stop
   function say(list, opts = {}) {
     if (RD.on && !opts.reading) { RD.later = list; return; } // he's reading the briefing: show it when he's done
-    pages = [].concat(list).map((p) => (typeof p === 'string' ? { text: p } : p)); page = 0;
+    pages = withRead([].concat(list).map((p) => (typeof p === 'string' ? { text: p } : p))); page = 0; freshPages = null;
     bob.ducked = false; // he comes up to tell you
     if (opts.mood) { bob.mood = opts.mood; bob.moodUntil = performance.now() + (opts.mood === 'angry' ? 4000 : 8000); }
     if (opts.mood === 'celebrate' || opts.mood === 'angry') bob.vy = -9;
@@ -131,6 +131,23 @@
     if (opts.mood === 'coffee' && !bob.match && !bob.music) { bob.mode = 'sit'; bob.until = performance.now() + 60000; }
     render();
   }
+  // the briefing / emails / news open with their last result: its time shows under it until the new one is here
+  let freshPages = null; // the new result, when you're already past the first page of the old one
+  function renderAge(p) {
+    const e = $('bubble-age'), min = Math.round((Date.now() - p.at) / 60e3), h = Math.round(min / 60), n = (v, one, two, few) => (v === 1 ? one : v === 2 ? two : `${v.toLocaleString('ar-EG')} ${v < 11 ? few : one}`);
+    const neu = freshPages && freshPages[0].set === p.set, on = p.at && (p.updating || p.stuck || neu);
+    e.classList.toggle('hidden', !on); e.classList.toggle('new', Boolean(neu)); if (!on) return;
+    const ago = min < 1 ? 'دلوقتي' : min < 60 ? `من ${n(min, 'دقيقة', 'دقيقتين', 'دقايق')}` : h < 24 ? `من ${n(h, 'ساعة', 'ساعتين', 'ساعات')}` : `من ${n(Math.round(h / 24), 'يوم', 'يومين', 'أيام')}`;
+    e.textContent = neu ? '✨ فيه أحدث من ده - دوس هنا' : p.stuck ? `⚠️ مقدرتش أحدّث - ده آخر وضع ${ago}` : `🔄 آخر وضع ${ago} - بحدّث...`;
+    e.onclick = neu ? () => say(freshPages) : null;
+  }
+  const withRead = (b) => (b[0]?.set === 'briefing' ? [{ ...b[0], actions: [{ id: 'read_briefing', label: 'اقرالي الملخص' }] }, ...b.slice(1)] : b);
+  api.on('bob:fresh', ({ name, pages: p, failed }) => {
+    if (!pages.length || pages[0].set !== name) return; // something else is showing: nothing to replace
+    if (failed) { pages = pages.map((x) => ({ ...x, updating: false, stuck: true })); renderAge(pages[page]); return; }
+    pages = pages.map((x) => ({ ...x, updating: false }));
+    if (page === 0) { pages = withRead(p); render(); } else { freshPages = withRead(p); renderAge(pages[page]); }
+  });
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   function render() {
     clearTimeout(hideTimer);
@@ -149,6 +166,7 @@
     t.classList.toggle('link', Boolean(p.link));
     t.onclick = p.link ? () => api.open(p.link) : null;
     $('bubble-sub').textContent = p.sub || '';
+    renderAge(p);
     const acts = $('bubble-actions'); acts.innerHTML = '';
     if (p.reading) {
       const ctl = (icon, label, fn) => { const b = document.createElement('button'); b.innerHTML = `<svg><use href="#${icon}"/></svg>`; b.append(label); b.onclick = fn; acts.appendChild(b); };
@@ -354,6 +372,7 @@
       : h >= 12 && h < 18
         ? [['🍅', 'ابدأ تركيز ٢٥ دقيقة', { id: 'focus' }], ['📰', 'إيه آخر الأخبار؟'], ['🎧', 'شغّل مزيكا تركيز']]
         : [[cfg.teams?.length ? '⚽' : '📰', cfg.teams?.length ? 'فيه ماتشات النهارده؟' : 'إيه آخر الأخبار؟'], ['🎧', 'شغّل حاجة هادية'], ['📝', female ? 'فكّريني بكرة الصبح' : 'فكّرني بكرة الصبح']];
+    list.splice(1, 0, ['🎮', 'يلا نلعب', { id: 'game', input: { game: 'menu' } }]);
     if (XMAS) list.unshift(new Date().getMonth() === 0 ? ['🎄', female ? 'كل سنة وانتي طيبة!' : 'كل سنة وانت طيب!']
       : [['🎄', 'شغّل أغاني كريسماس'], ['🎅', 'فاضل كام يوم على الكريسماس؟'], ['❄️', 'إيه أحلى أفلام كريسماس؟'], ['🎁', 'اقترح هدية كريسماس']][new Date().getDate() % 4]);
     const box = $('ideas'); box.textContent = '';
@@ -421,35 +440,39 @@
       thinking();
       const r = await api.action({ id: d.tool });
       say(Array.isArray(r) ? r : [{ text: r || 'تمام' }]);
-    } else if (d.action === 'briefing') { thinking(); const b = await api.briefing(); if (b[0]) b[0] = { ...b[0], actions: [{ id: 'read_briefing', label: 'اقرالي الملخص' }] }; say(b, { mood: 'coffee' }); }
+    } else if (d.action === 'briefing') { thinking(); say(await api.briefing(), { mood: 'coffee' }); }
     else if (d.action === 'player') { isHidden(player) ? openPlayer() : closePlayer(); }
     else if (d.action === 'focus') { const r = await api.action({ id: 'focus' }); if (r) say([{ text: r }]); }
     else if (d.ask) ask(d.ask);
   })));
   addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (games.active) { games.stop(); return; }
     const card = CARDS.find((c) => !isHidden(c));
     if (!isHidden(bubble)) { pages = []; render(); } else if (!isHidden(player)) closePlayer();
-    else if (card) card.classList.add('hidden'); else if (!isHidden(panel)) closeMenu(); else if (V.state !== 'off') api.voice('stop');
+    else if (card) { card.classList.add('hidden'); if (card === playCard) play.leave(); } else if (!isHidden(panel)) closeMenu(); else if (V.state !== 'off') api.voice('stop');
   });
   function closeMenu() {
     panel.classList.add('hidden'); $('sources').classList.add('hidden'); setSource('bob');
     $('more').classList.add('hidden'); $('more-btn').classList.remove('on');
-    CARDS.forEach((c) => c.classList.add('hidden'));
+    CARDS.forEach((c) => c.classList.add('hidden')); play.leave();
   }
 
   // ---------------- cards above the menu: notes list + settings ----------------
   const notesCard = $('notes-card'), settingsCard = $('settings-card'), screenCard = $('screen-card'), helpCard = $('help-card');
-  const CARDS = [notesCard, settingsCard, screenCard, helpCard];
+  const playCard = $('play-card');
+  const CARDS = [notesCard, settingsCard, screenCard, helpCard, playCard];
   function toggleCard(card) {
     const open = isHidden(card);
     for (const c of CARDS) c.classList.add('hidden');
+    if (play.view === 'song') play.leave(); // your own music comes back
     if (!open) return;
     card.classList.remove('hidden');
     $('more').classList.add('hidden'); $('more-btn').classList.remove('on'); // give the card the room
     if (card === notesCard) api.notes().then(renderNotes);
     else if (card === screenCard) refreshScreen();
     else if (card === helpCard) renderHelp();
+    else if (card === playCard) play.menu();
     else api.settings().then(renderSettings);
   }
 
@@ -477,7 +500,8 @@
       ['📋', 'مساعد النسخ', 'لما ' + say_('تنسخ', 'تنسخي') + ' كلام يعرض عليك: ترجم / لخّص / صحّح.', []],
       ['🖥️', 'الشاشة والملفات', 'يلخّص اللي على الشاشة، ويقفل ويصغّر البرامج، ويدوّر على أي ملف أو برنامج في الجهاز (🔎 ← الجهاز).', []],
       ['🔎', 'البحث والأسئلة', 'اكتبله أو قوله أي حاجة وهو يفهم: يجاوبك بنفسه، أو يدوّر في جوجل/يوتيوب/الجهاز، أو يشغّل من سبوتيفاي. ولو عايز مكان معين دوس 🔎.', ['دوّرلي على مطاعم سوشي قريبة', 'مين كسب كاس العالم ٢٠٢٢؟']],
-      ['🎮', 'الألعاب', 'يقولك على الألعاب اللي بقت ببلاش، ولما تلعب يسكت ويقفل الحاجات اللي بتتقّل الجهاز.', []],
+      ['🎯', 'نلعب سوا', 'حرب تلج وضربات جزاء وامسكني وXO وحجر ورقة مقص وخمّن الأغنية. وكل يوم تحدي بيكسبك هدية للبسه أو بيته.', ['يلا نلعب']],
+      ['🎮', 'الألعاب المجانية', 'يقولك على الألعاب اللي بقت ببلاش، ولما تلعب يسكت ويقفل الحاجات اللي بتتقّل الجهاز.', []],
       ['💳', 'الاشتراكات والأسبوع', 'يفكّرك بمواعيد الاشتراكات، ويعملك ملخص للأسبوع.', []],
       ['🏠', `بيت ${NAME}`, `لما الديسكتوب يبقى فاضي ${girl ? 'بيتها' : 'بيته'} بيظهر ${girl ? 'وتعيش' : 'ويعيش'} فيه. ${say_('شيله', 'شيليه')} واسحبه لأي مكان.`, []],
     ];
@@ -516,7 +540,7 @@
     }
     try { localStorage.setItem('bob.helpSeen', '1'); } catch {}
   }
-  document.querySelectorAll('.close-card').forEach((b) => (b.onclick = () => b.closest('.sub').classList.add('hidden')));
+  document.querySelectorAll('.close-card').forEach((b) => (b.onclick = () => { b.closest('.sub').classList.add('hidden'); if (b.closest('#play-card')) play.leave(); }));
   document.querySelectorAll('[data-notes]').forEach((b) => (b.onclick = () => api.notes(b.dataset.notes).then(renderNotes)));
 
   const ago = (t) => {
@@ -602,6 +626,7 @@
       row(vol === 0 ? '🔇' : '🔉', 'علو الصوت', null, w);
     }
     row('📋', 'مساعد النسخ', 'ترجم / لخّص / صحّح لما تنسخ كلام', toggle('clipboardHelper'));
+    row('🥁', `${NAME} ${cfg.persona?.female ? 'تطبّل' : 'يطبّل'} مع كتابتك`, cfg.persona?.female ? 'بتعرف إن فيه زرار اتداس بس، مش أنهي زرار' : 'بيعرف إن فيه زرار اتداس بس، مش أنهي زرار', toggle('typing'));
     row('🕹️', 'وضع الجيمنج لوحده', 'بيسكت لما تلعب', toggle('autoGaming'));
     row('🏠', `بيت ${NAME} على الديسكتوب`, 'بيظهر لما مفيش برامج مفتوحة', toggle('house'));
     if (s.screens?.length > 1) row('🖥️', `${NAME} ${cfg.persona?.female ? 'تقف' : 'يقف'} على أنهي شاشة؟`, 'من الشمال لليمين', seg('screen', s.screens.map((x) => [x.id, x.label])));
@@ -821,6 +846,7 @@
   let press = null; // {x, y, at, onHead}
   // Is the mouse on something clickable? Then the window takes clicks, otherwise they pass through it.
   function hover(x, y) {
+    if (games.active) { hovering = true; canvas.style.cursor = 'crosshair'; if (!interactive) { interactive = true; api.interactive(true); } return; } // the game gets every click until it ends
     const homeHit = !bob.held && !press && house.hit(x, y);
     canvas.style.cursor = homeHit && !inside(bobRect(), x, y) ? 'pointer' : '';
     const over = bob.held || Boolean(press) || Boolean(homeHit) || inside(bobRect(), x, y) || onUi(x, y);
@@ -829,9 +855,12 @@
   }
   addEventListener('mousemove', (e) => {
     hover(e.clientX, e.clientY);
+    if (games.active) { games.move(e.clientX, e.clientY); return; }
+    tickle(e.clientX, e.clientY);
     if (press && !bob.held && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) pickUp();
     if (bob.held) {
       bob.swing = bob.swing * 0.8 + (e.clientX - bob.lastMouseX) * 0.2;
+      shakeIt(e.clientX - bob.lastMouseX);
       bob.lastMouseX = e.clientX;
       bob.airX = Math.max(0, Math.min(W - spriteW, e.clientX - spriteW / 2));
       bob.airY = Math.min(STAND_TOP(), e.clientY - S); // grabbed by the hair
@@ -839,6 +868,7 @@
   });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    if (games.active) { games.down(e.clientX, e.clientY); return; }
     if (!inside(bobRect(), e.clientX, e.clientY)) { const act = house.hit(e.clientX, e.clientY); if (act) house.go(act); return; }
     press = { x: e.clientX, y: e.clientY, at: performance.now(), onHead: bob.music && inside(headRect(), e.clientX, e.clientY) };
     // hold still on Bob -> he starts listening (moving instead picks him up, a quick click opens the menu)
@@ -854,6 +884,7 @@
     clearTimeout(press?.hold);
     bob.held = true; bob.air = false; bob.landing = null; bob.ducked = false;
     const r = house.on && !bob.match ? house.bobRect() : null; // picked up from inside the house
+    bob.shakes = []; bob.dizzy = false;
     bob.airX = r ? r.x : bob.x; bob.airY = r ? r.y : STAND_TOP(); bob.lastMouseX = press.x; bob.swing = 0;
   }
   addEventListener('mouseup', () => {
@@ -861,7 +892,7 @@
     clearTimeout(p?.hold);
     if (p?.talk) return; // that was "hold to talk"
     if (bob.held && house.on && !bob.match) { // at home: put down on the floor where you let go
-      bob.held = false; house.place(bob.airX + spriteW / 2, bob.airY, performance.now()); return;
+      bob.held = false; house.place(bob.airX + spriteW / 2, bob.airY, performance.now()); if (bob.dizzy) { house.h.said = '😵‍💫 البيت بيلف...'; house.h.saidAt = performance.now(); } return;
     }
     if (bob.held) { // let go -> he falls
       bob.held = false; bob.air = true; bob.airVy = 0; bob.x = bob.airX;
@@ -1239,12 +1270,77 @@
 
   // ---------------- events from main ----------------
   api.on('bob:say', ({ pages: p, mood, speak, speakText }) => { say(p, { mood }); if (speak) readAloud(pages); else if (speakText) readAloud(pages, speakText); });
+  // ---------------- games ----------------
+  const outOf = () => ({ typing: performance.now() - (bob.typedAt || -9e3) < 650 });
+  function sfx(name) { // tiny synthesized sounds, at Bob's own volume
+    if (!Number(cfg.settings?.voiceVolume ?? 100)) return;
+    const N = { tick: [[520, 520, 0.08]], throw: [[300, 700, 0.12]], hit: [[220, 90, 0.16], [0, 0, 0.1]], splat: [[140, 60, 0.25], [0, 0, 0.22]], miss: [[180, 130, 0.1]], kick: [[160, 60, 0.12], [0, 0, 0.05]], goal: [[523, 523, 0.1], [659, 659, 0.1, 0.1], [784, 784, 0.22, 0.2]], catch: [[440, 880, 0.12]], drum: [[190, 95, 0.09]], drum2: [[270, 140, 0.08]], laugh: [[620, 480, 0.08], [680, 500, 0.08, 0.12], [640, 440, 0.1, 0.24]] }[name];
+    if (!N) return;
+    try {
+      const out = audioOut(); if (out.state === 'suspended') out.resume().catch(() => {});
+      for (const [f0, f1, len, at = 0] of N) {
+        const t = out.currentTime + 0.01 + at, e = out.createGain(); e.gain.setValueAtTime(f0 ? 0.13 : 0.07, t); e.gain.exponentialRampToValueAtTime(0.0001, t + len); e.connect(V.gain);
+        let src;
+        if (f0) { src = out.createOscillator(); src.type = 'square'; src.frequency.setValueAtTime(f0, t); src.frequency.exponentialRampToValueAtTime(f1, t + len); } else {
+          const b = out.createBuffer(1, Math.ceil(out.sampleRate * len), out.sampleRate), c = b.getChannelData(0); for (let i = 0; i < c.length; i++) c[i] = Math.random() * 2 - 1; src = out.createBufferSource(); src.buffer = b;
+        }
+        src.connect(e); src.start(t); src.stop(t + len + 0.02);
+      }
+    } catch {}
+  }
+  const games = Games.create({
+    ctx, A, S, GIRL: Boolean(cfg.persona?.female), YOU_F: Boolean(cfg.owner?.female), NAME, size: () => [W, H], sfx, xmas: () => XMAS, outfit,
+    jersey: () => cfg.teams?.[0]?.jersey || { type: 'solid', colors: ['#2f7d3a'], trim: '#ffffff' },
+    hud(o) { $('hud').classList.toggle('hidden', !o); if (o) { $('hud-title').textContent = o.title; $('hud-l').textContent = o.l; $('hud-r').textContent = o.r; $('hud-time').textContent = o.time === '' ? '' : Number(o.time).toLocaleString('ar-EG'); } },
+    onEnd(r) { canvas.style.cursor = ''; if (cursor) hover(cursor.x, cursor.y); play.ended(r); },
+  });
+  $('hud-x').onclick = () => games.stop();
+  function startGame(id, best) {
+    if (V.state !== 'off') api.voice('stop');
+    stopReading(); closeMenu(); closePlayer(); pages = []; render(); clipBar.classList.add('hidden');
+    bob.held = bob.air = false; bob.landing = null; bob.ducked = false; press = null; // never two of him
+    if (games.start(id, best)) hover(0, 0);
+  }
+  async function recordWav(ms) { // a few seconds from the mic (the song game's answers)
+    if (D.rec || V.mic) return null;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const ac = new AudioContext({ sampleRate: 16000 }), src = ac.createMediaStreamSource(stream), proc = ac.createScriptProcessor(4096, 1, 1), chunks = [];
+    try { proc.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); src.connect(proc); proc.connect(ac.destination); await new Promise((r) => setTimeout(r, ms)); } finally { proc.disconnect(); stream.getTracks().forEach((t) => t.stop()); ac.close(); }
+    return chunks.length ? wavB64(chunks) : null;
+  }
+  const play = Play.create({
+    $, el, api, NAME, GIRL: Boolean(cfg.persona?.female), YOU_F: Boolean(cfg.owner?.female), start: startGame, say, record: recordWav,
+    react(mood) { bob.mood = mood; bob.moodUntil = performance.now() + (mood === 'angry' ? 2200 : 3500); bob.vy = -8; sfx(mood === 'angry' ? 'miss' : 'goal'); },
+    music: () => Boolean(cfg.settings?.spotify || cfg.music),
+    look(p) { A.wear = Object.fromEntries(Object.entries(p.wear).filter(([, v]) => v)); house.setGifts(p.room); }, // everything that draws him reads A
+  });
+  play.load();
+  function openGame(id) {
+    if (['snow', 'pens', 'catch'].includes(id)) { play.open(id); return; }
+    pages = []; render(); openMenu(true); if (isHidden(playCard)) toggleCard(playCard); play.open(id);
+  }
+  // tickling: the mouse going back and forth over him, no button pressed
+  const tk = { x: 0, dir: 0, turns: [], until: 0 };
+  function tickle(x, y) {
+    const now = performance.now(), dx = x - tk.x; if (press || bob.held || now < tk.until + 1500 || !inside(bobRect(), x, y)) { tk.x = x; tk.turns = []; return; }
+    if (Math.abs(dx) < 5) return; tk.x = x;
+    const dir = Math.sign(dx); if (dir !== tk.dir) { tk.dir = dir; tk.turns = [...tk.turns.filter((t) => now - t < 1300), now]; }
+    if (tk.turns.length < 6) return;
+    tk.turns = []; tk.until = now + 2200; bob.tickled = tk.until; bob.ducked = false; sfx('laugh');
+    if (house.on) { house.h.said = 'هههههه بس بس! 😂'; house.h.saidAt = now; house.h.cheerAt = now; house.h.cheerUntil = tk.until; }
+    play.count({ tickle: 1 });
+  }
+  // shaken while you hold him: dizzy, also after you put him down
+  function shakeIt(dx) {
+    if (Math.abs(dx) < 6) return; const now = performance.now(), dir = Math.sign(dx);
+    if (dir !== bob.shakeDir) { bob.shakeDir = dir; bob.shakes = [...(bob.shakes || []).filter((t) => now - t < 1600), now]; if (bob.shakes.length >= 6 && !bob.dizzy) { bob.dizzy = true; sfx('splat'); } }
+  }
   api.on('bob:goal', (g) => { try { if (house.on) house.celebrate(g?.us !== false); } catch (e) { console.error(e); } });
   api.on('bob:desktop', (on) => { if (on) bob.ducked = false; house.setOn(Boolean(on), bob, performance.now()); });
 
   // Click anywhere that isn't Bob / his bubble / the menu -> close the menu and duck.
   function duck() {
-    if (bob.held || press) return;
+    if (bob.held || press || games.active) return;
     closeMenu(); closePlayer();
     if (V.state !== 'off' || house.on) return; // stays up while you're talking to him / he's home
     bob.ducked = true;
@@ -1258,6 +1354,8 @@
   // so the polled position decides too, not only mousemove.
   api.on('bob:cursor', (c) => { cursor = c; hover(c.x, c.y); });
   api.on('bob:drink', () => { bob.ducked = false; bob.drinkUntil = performance.now() + 4500; bob.waterUntil = 0; });
+  api.on('bob:typing', () => { if (!house.on && !games.active) { bob.typedAt = performance.now(); bob.taps = (bob.taps || 0) + 1; } });
+  api.on('bob:game', openGame);
   api.on('bob:match', (m) => { bob.match = m; if (m) { bob.mode = 'sit'; } });
   api.on('bob:music', (np) => {
     const was = bob.music;
@@ -1357,6 +1455,17 @@
   }
   const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
+  // he drums along with your typing: on two little drums when he's standing, on the taskbar's edge when only his head shows
+  function drums(x, groundY, now) {
+    const hit = now - bob.typedAt < 90, k = bob.taps % 2, u = S / 2;
+    if (bob.sink > 0.5) { // two hands on the edge
+      for (const s of [0, 1]) { const up = hit && s === k ? 3 * S : 0, hx = x + (s ? spriteW + 0.5 * S : -3.5 * S); ctx.fillStyle = A.skinShade || '#b98260'; ctx.fillRect(hx, H - 2.5 * S - up, 3 * S, 2.5 * S); ctx.fillStyle = A.skin || '#d6a27a'; ctx.fillRect(hx, H - 2.5 * S - up, 3 * S, 1.8 * S); }
+    } else if (!bob.music && !bob.focus) {
+      for (const s of [0, 1]) { const w = (s ? 7 : 6) * S, dx = x + (s ? 8.4 : 1.4) * S, dy = groundY + 16.5 * S + (hit && s === k ? u : 0); ctx.fillStyle = '#8a3b2a'; ctx.fillRect(dx, dy, w, 6 * S); ctx.fillStyle = '#b5533a'; ctx.fillRect(dx, dy, w * 0.6, 6 * S); ctx.fillStyle = '#ffcb47'; ctx.fillRect(dx, dy + 5 * S, w, u); ctx.fillRect(dx, dy + 1.4 * S, w, u); ctx.fillStyle = '#f6ecd6'; ctx.fillRect(dx - u, dy, w + 2 * u, 1.4 * S); }
+    }
+    if (hit) { ctx.fillStyle = '#ffcb47'; for (const s of [-1, 1]) ctx.fillRect(x + spriteW / 2 + s * (spriteW / 2 + 6 * S) - u, (bob.sink > 0.5 ? H - 8 * S : groundY + 14 * S) - (k ? S : 0), S, S); }
+  }
+
   // laptop on a little desk in front of him (focus mode); lid faces Bob, we see its back
   function laptop(x, groundY, now) {
     const deskY = groundY + 19.5 * S;
@@ -1383,6 +1492,11 @@
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(50, now - last); last = now;
+    if (games.active) {
+      ctx.clearRect(0, 0, W, H); requestAnimationFrame(frame); placeUi(H); // (also takes the snow off the cards that just closed)
+      try { games.step(now, dt); } catch (e) { console.error('game', e); games.stop(); }
+      return;
+    }
     if (!house.on) decide(now);
     detectBeat(now);
     ctx.clearRect(0, 0, W, H);
@@ -1408,7 +1522,8 @@
       ctx.rotate(ang);
       Sprite.draw(ctx, -spriteW / 2, 0, A, { frame: Math.floor(now / 140) % 2 ? 'walkA' : 'walkB', look: 0, blink: false, angry: true, headphones: bob.music, jersey: outfit(), santa: XMAS });
       ctx.restore();
-      pill(HELD_LINES[Math.floor(now / 1500) % HELD_LINES.length], bob.airX + spriteW / 2, bob.airY - 34, 'rgba(229,72,77,.95)', '#fff');
+      if (bob.dizzy) { ctx.font = '16px "Segoe UI Emoji"'; ctx.textAlign = 'center'; for (let i = 0; i < 3; i++) { const a = now / 180 + i * 2.09; ctx.fillText('💫', bob.airX + spriteW / 2 + Math.cos(a) * 34, bob.airY + 6 + Math.sin(a) * 9); } }
+      pill(bob.dizzy ? yx('بسسس! دوّختني 😵‍💫', 'بسسس! دوّختيني 😵‍💫') : HELD_LINES[Math.floor(now / 1500) % HELD_LINES.length], bob.airX + spriteW / 2, bob.airY - 34, 'rgba(229,72,77,.95)', '#fff');
       ctx.font = '18px "Segoe UI Emoji"'; ctx.textAlign = 'center'; ctx.fillText('💢', bob.airX + spriteW + 6, bob.airY + 6);
       placeUi(bob.airY + 0, bob.airX + spriteW / 2);
       requestAnimationFrame(frame); return;
@@ -1421,7 +1536,7 @@
         bob.air = false; bob.airY = STAND_TOP();
         // low drop: lands fine · medium: dizzy for a bit · very high: he "dies", shuts off, then reboots
         const h = bob.dropFrom, dead = Math.max(380, H * 0.55), dizzy = Math.max(130, H * 0.2);
-        bob.landing = { type: h >= dead ? 'dead' : h >= dizzy ? 'dizzy' : 'soft', at: now };
+        bob.landing = { type: h >= dead ? 'dead' : h >= dizzy || bob.dizzy ? 'dizzy' : 'soft', at: now };
       }
       Sprite.draw(ctx, Math.round(bob.airX), Math.round(bob.airY), A, { frame: 'walkA', look: 0, blink: false, angry: true, headphones: bob.music, jersey: outfit(), santa: XMAS });
       placeUi(bob.airY, bob.airX + spriteW / 2);
@@ -1541,8 +1656,8 @@
       requestAnimationFrame(frame); return;
     }
 
-    const sitting = (bob.mode === 'sit' || bob.music || bob.focus) && !bob.ducked;
-    if (bob.ducked) mug = null;
+    const sitting = ((bob.mode === 'sit' && !outOf().typing) || bob.music || bob.focus) && !bob.ducked;
+    if (bob.ducked || outOf().typing) mug = null;
     const legs = sitting ? 'sit' : 'stand';
     // standing around: changes pose now and then (hands on hips, arms folded, phone, thumbs up...) instead of standing to attention
     let pose = null;
@@ -1552,11 +1667,12 @@
         bob.pose = POSES[Math.floor(Math.random() * POSES.length)];
         bob.poseUntil = now + (bob.pose ? rand(5000, 14000) : rand(8000, 20000));
       }
-      pose = now < bob.waveUntil ? 'wave' : bob.pose;
+      pose = now < bob.waveUntil ? 'wave' : now < (bob.tickled || 0) ? 'cheer' : outOf().typing ? 'drum' : bob.pose;
     }
     const sink = bob.sink * ((sitting ? 26 : 24) - PEEK_ROWS) * S; // drawn below the window edge = behind the taskbar
     const groundY = H - (sitting ? 26 : 24) * S + sink;
-    const shake = angry ? Math.sin(now / 30) * 2 : 0;
+    const laugh = now < (bob.tickled || 0), typing = outOf().typing;
+    const shake = angry ? Math.sin(now / 30) * 2 : laugh ? Math.sin(now / 38) * 4 : 0;
     const bx = Math.round(bob.x + shake);
 
     // eyes follow the mouse when it's around
@@ -1586,13 +1702,15 @@
     }
 
     Sprite.draw(ctx, bx, Math.round(groundY + bob.jump), A, {
-      frame: legs, pose, t: now, look: pose === 'phone' ? -1 : look, blink, mug, water, nod: focusing ? Math.floor(now / 2600) % 2 : nod, angry,
+      frame: legs, pose, t: pose === 'drum' ? (bob.taps % 2) * 220 : now, look: pose === 'phone' ? -1 : look, blink: blink || laugh, mug, water, nod: typing ? bob.taps % 2 : focusing ? Math.floor(now / 2600) % 2 : nod, angry,
       jersey: outfit(), santa: XMAS,
       headphones: bob.music,
       tear: vibe?.tear ? (now % 1600) / 1600 : 0,
       cross: Boolean(vibe?.cross), crossGlow: Math.floor(now / 600) % 2 === 0,
-      talk: V.state === 'speaking' || R.src ? Math.round(outLevel() * 3) / 3 : 0,
+      talk: laugh ? 1 : V.state === 'speaking' || R.src ? Math.round(outLevel() * 3) / 3 : 0,
     });
+    if (typing) drums(bx, groundY, now);
+    if (laugh) { pill('هههههه بس بس! 😂', bob.x + spriteW / 2, groundY - 34); }
     if (focusing && !bob.ducked) laptop(bx, groundY + bob.jump, now);
 
     // water: little drops / gulps;  coffee: steam
@@ -1677,6 +1795,7 @@
       if (e === bubble) e.style.setProperty('--tail', `${Math.max(12, Math.min(w - 30, center - left - 9))}px`);
       bottom += e.offsetHeight + 10;
     }
+    Snow.step(performance.now(), [panel, ...CARDS, player, bubble, clipBar], XMAS && bob.sink <= 0.3, GIRL);
   }
 
   requestAnimationFrame(frame);

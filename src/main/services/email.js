@@ -52,11 +52,14 @@ async function popUnread(acc, hours, withText) {
   return list.map((m) => ({ account: acc.label, ...m, text: withText ? clean(m.text).slice(0, 2500) : '' }));
 }
 
-async function unread(hours = 24, { withText = true } = {}) {
+const texts = new Map(); // mail -> its text, so a mail is downloaded once while Bob is running
+const keyOf = (m) => `${m.account}:${m.uid}`;
+const unread = async (hours = 24, opts = {}) => (await Promise.all(accounts().map((acc) => unreadIn(acc, hours, opts)))).flat(); // all mailboxes at once
+async function unreadIn(acc, hours, { withText = true } = {}) {
   const out = [];
-  for (const acc of accounts()) {
+  {
     try {
-      if (isPop(acc)) { out.push(...await popUnread(acc, hours, withText)); continue; }
+      if (isPop(acc)) return await popUnread(acc, hours, withText);
       await withClient(acc, async (client) => {
         const since = new Date(Date.now() - hours * 3600e3);
         const uids = await client.search({ seen: false, since }, { uid: true });
@@ -64,12 +67,13 @@ async function unread(hours = 24, { withText = true } = {}) {
         const msgs = [];
         for await (const msg of client.fetch(uids.slice(-30), { envelope: true, bodyStructure: true, headers: ['list-unsubscribe'] }, { uid: true })) msgs.push(msg);
         for (const msg of msgs) { // download only after the fetch finished (IMAP can't do both at once)
-          const from = msg.envelope.from?.[0] || {};
+          const from = msg.envelope.from?.[0] || {}, key = keyOf({ account: acc.label, uid: msg.uid });
+          if (withText && !texts.get(key)) texts.set(key, await bodyText(client, msg));
           out.push({
             account: acc.label, uid: msg.uid, subject: msg.envelope.subject || '(بدون عنوان)',
             from: from.name || from.address, fromAddr: from.address || '', date: msg.envelope.date, messageId: msg.envelope.messageId || '',
             unsubscribe: /list-unsubscribe/i.test(msg.headers?.toString() || ''),
-            text: withText ? await bodyText(client, msg) : '',
+            text: withText ? texts.get(key) : '',
           });
         }
       });
@@ -80,7 +84,7 @@ async function unread(hours = 24, { withText = true } = {}) {
           const list = await popUnread(acc, hours, withText);
           store.set('popAccounts', [...new Set([...(store.get('popAccounts') || []), acc.label])]);
           console.warn('[email]', acc.label, 'IMAP is off on the server - using POP3');
-          out.push(...list); continue;
+          return list;
         } catch (e2) { e = e2; }
       }
       console.warn('[email]', acc.label, e.message);
@@ -103,9 +107,15 @@ async function triage(classify, msgs) {
   msgs = msgs || await unread();
   const ok = msgs.filter((m) => !m.error);
   let res = ok.map((m) => ({ label: heuristic(m), summary: snippet(m) }));
-  if (classify && ok.length) {
-    const ai = await classify(ok).catch(() => null);
-    if (ai) res = res.map((r, i) => ({ label: ai[i]?.label || r.label, summary: ai[i]?.summary || r.summary }));
+  if (classify && ok.length) { // the AI sees a mail once: what it said is kept, so only new mail is sent to it
+    const known = store.get('mailSorted') || {}, id = (m) => `${keyOf(m)}:${m.messageId || m.subject}`;
+    const neu = ok.filter((m) => !known[id(m)]);
+    const ai = neu.length ? await classify(neu).catch(() => null) : null;
+    if (ai) {
+      neu.forEach((m, i) => { if (ai[i]?.label) known[id(m)] = { label: ai[i].label, summary: ai[i].summary || '' }; });
+      store.set('mailSorted', Object.fromEntries(Object.entries(known).slice(-300)));
+    }
+    res = res.map((r, i) => { const k = known[id(ok[i])]; return { label: k?.label || r.label, summary: k?.summary || r.summary }; });
   }
   ok.forEach((m, i) => { m.label = res[i].label || 'important'; m.summary = res[i].summary; });
   store.set('lastJunk', ok.filter((m) => m.label === 'junk').map(({ account, uid }) => ({ account, uid })));
@@ -114,8 +124,8 @@ async function triage(classify, msgs) {
 }
 
 // Moves the junk found by the last triage to each account's Trash folder.
-async function cleanJunk() {
-  const junk = store.get('lastJunk', []);
+async function cleanJunk(items) {
+  const junk = items || store.get('lastJunk', []);
   let moved = 0;
   for (const acc of accounts()) {
     const uids = junk.filter((j) => j.account === acc.label).map((j) => j.uid);
@@ -131,7 +141,7 @@ async function cleanJunk() {
       });
     } catch (e) { console.warn('[email] clean', acc.label, e.message); }
   }
-  store.set('lastJunk', []);
+  if (!items) store.set('lastJunk', []);
   return moved;
 }
 
