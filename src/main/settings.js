@@ -4,6 +4,7 @@ const { config, store } = require('./config');
 const DEFAULTS = () => ({
   briefingOnStartup: config.behaviour.briefingOnStartup !== false,
   clipboardHelper: true,
+  typing: true, // Bob drums along when you type (he's only told that a key was pressed, never which)
   briefingVoice: config.behaviour.briefingVoice !== false,
   waterOn: config.water?.on !== false,
   waterEvery: config.water?.everyMinutes || 45,

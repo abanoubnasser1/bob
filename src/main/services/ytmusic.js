@@ -20,7 +20,7 @@ const BRAVE = [
 const useBrave = () => Boolean(BRAVE) && config.music?.youtubeIn !== 'bob';
 const HOME_URL = 'https://music.youtube.com/';
 let quitting = false;
-app.on('before-quit', () => { quitting = true; brave.close(); });
+app.on('before-quit', () => { quitting = true; brave.close(); if (own.win && !own.win.isDestroyed()) own.win.destroy(); }); // destroy: the page's own "leave site?" would cancel the quit
 
 // ---------- host 1: Brave over the DevTools protocol ----------
 const brave = {
@@ -100,7 +100,7 @@ async function tick() {
   if (!want) return;
   const r = await js(`(() => { const v = document.querySelector('video'); const id = new URL(location.href).searchParams.get('v');
     if (v && Math.abs(v.volume - ${vol / 100}) > 0.01) v.volume = ${vol / 100};
-    return v ? { p: !v.paused, t: v.currentTime * 1000, d: (v.duration || 0) * 1000, e: v.ended, id } : { id }; })()`);
+    return v ? { p: !v.paused, t: v.currentTime * 1000, d: (v.duration || 0) * 1000, e: v.ended, ad: Boolean(document.querySelector('.ad-showing')), id } : { id }; })()`);
   if (!r || !want) return;
   if (r.p && r.t > 0) started = true;
   if (!started && host() === brave && Date.now() - loadedAt > 15000) { // stuck in Brave -> play it in Bob's window
@@ -112,7 +112,7 @@ async function tick() {
     ended = true; if (r.id !== want) await js(`document.querySelector('video')?.pause()`);
     return report({ type: 'ended', source: 'youtube' });
   }
-  report({ type: 'state', source: 'youtube', playing: Boolean(r.p), progress: r.t || 0, duration: r.d || 0 });
+  report({ type: 'state', source: 'youtube', playing: Boolean(r.p), progress: r.t || 0, duration: r.d || 0, ad: Boolean(r.ad) });
 }
 
 async function load(id) {

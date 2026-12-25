@@ -113,11 +113,11 @@ function emailPagesFrom(r) {
       kind: 'list', title: `🧹 ${r.junk.length} شكلهم ملهمش لازمة - بص عليهم الأول`,
       rows: r.junk.slice(0, 12).map((m) => row(m, '📰')),
       foot: 'هيتنقلوا للـ Trash بس (تقدر ترجّعهم) - لو فيه حاجة مهمة متدوسش',
-      action: { id: 'clean_emails', label: `شيل الـ ${r.junk.length}` },
+      action: { id: 'clean_emails', input: { items: r.junk.map(({ account, uid }) => ({ account, uid })) }, label: `شيل الـ ${r.junk.length}` },
     };
     p.text = asText(p); pages.push(p);
   }
-  for (const e of r.errors) pages.push({ kind: 'email', text: `⚠️ مش قادر أدخل ${e.account}: ${e.error}` });
+  for (const e of r.errors) pages.push({ kind: 'email', failed: true, text: `⚠️ مش قادر أدخل ${e.account}: ${e.error}` });
   return pages;
 }
 
@@ -160,14 +160,15 @@ const interestPages = (picker) => withPicker(picker, async (p) => {
 
 async function morning() {
   const picker = new Picker();
+  const rest = Promise.all([fixturesPage(), emailPages(), weatherPage()]); // these don't need the news, so they start right away
   const football = config.football?.teams?.length ? await footballPages(picker) : []; // football first so it wins ties with general news
   const loves = await interestPages(picker);
   // free games aren't listed any more - Bob claims them himself (main.js autoClaim) and only says what he got
-  const parts = await Promise.all([fixturesPage(), newsPages(picker), emailPages()]);
+  const [headlines, [fixtures, mails, sky]] = await Promise.all([newsPages(picker), rest]);
+  const parts = [fixtures, headlines, mails.map((p) => ({ ...p, failed: undefined }))]; // one mailbox being down doesn't spoil the briefing
   picker.commit();
   const pages = [...loves, football, ...parts].flat();
   if (!football.length && !loves.length && !parts[1].length) pages.unshift({ kind: 'news', text: '🗞️ مفيش أخبار جديدة من آخر مرة' });
-  const sky = await weatherPage();
   return [{ kind: 'hello', text: greeting() }, ...sky, ...pages];
 }
 

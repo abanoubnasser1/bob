@@ -27,9 +27,11 @@ contextBridge.exposeInMainWorld('bob', {
   embedState: (m) => ipcRenderer.send('bob:embed-state', m),
   open: (url) => ipcRenderer.send('bob:open', url),
   wallpaper: (url, key) => ipcRenderer.invoke('bob:wallpaper', { url, key }),
+  play: (state) => ipcRenderer.invoke('bob:play', state),
+  quiz: (cmd, value) => ipcRenderer.invoke('bob:quiz', { cmd, value }),
   weather: () => ipcRenderer.invoke('bob:weather'),
   on: (channel, fn) => {
-    const allowed = ['bob:say', 'bob:match', 'bob:music', 'bob:gaming', 'bob:click', 'bob:blur', 'bob:cursor', 'bob:focus', 'bob:notes', 'bob:drink', 'bob:voice', 'bob:desktop', 'bob:house-cfg', 'bob:goal', 'bob:clip', 'bob:speak', 'bob:dictate', 'bob:read', 'bob:moved', 'bob:embed'];
+    const allowed = ['bob:say', 'bob:match', 'bob:music', 'bob:gaming', 'bob:click', 'bob:blur', 'bob:cursor', 'bob:focus', 'bob:notes', 'bob:drink', 'bob:voice', 'bob:desktop', 'bob:house-cfg', 'bob:goal', 'bob:clip', 'bob:speak', 'bob:dictate', 'bob:read', 'bob:fresh', 'bob:game', 'bob:typing', 'bob:moved', 'bob:embed'];
     if (allowed.includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));
   },
 });

@@ -105,6 +105,38 @@ async function playIndex(i) {
   if (duckSt.on) setTimeout(applyDuck, 1500);
   return it;
 }
+// the song game: remember what's on, play bits of other songs, then put it back
+async function hold() {
+  const it = current(), saved = { q: { ...q }, embed: onEmbed() ? { playing: embed.playing } : null, spotify: !it || it.source === 'spotify' ? await spotify.snapshot().catch(() => null) : null };
+  saved.q.playing = Boolean(it && (it.source === 'spotify' ? saved.spotify : embed.playing));
+  return saved;
+}
+async function clip(it, at) {
+  if (onEmbed()) ctl({ cmd: 'stop' });
+  if (it.source === 'spotify') { q.items = []; q.index = -1; embed.playing = false; await spotify.playUri(it.uri || `spotify:track:${it.id}`, at); return; } // no queue: nothing may move on by itself
+  if (current()?.id === it.id && embed.progress > 0) ctl({ cmd: 'play' }); // the same song again
+  else { q.items = [it]; q.repeat = 'off'; await playIndex(0); }
+  const mine = it.id;
+  for (let i = 0; i < 160 && (embed.ad || !(embed.progress > 200)); i++) { await new Promise((r) => setTimeout(r, 250)); if (current()?.id !== mine) throw new Error('الأغنية وقفت'); } // a web player takes a few seconds to really start
+  if (embed.ad || !(embed.progress > 200)) throw new Error('الأغنية مش راضية تشتغل');
+  if (!embed.duration || embed.duration > at + 15e3) {
+    ctl({ cmd: 'seek', value: Math.round(at) });
+    for (let i = 0; i < 48; i++) { // it buffers after the jump: come back when there's really sound
+      await new Promise((r) => setTimeout(r, 250)); if (current()?.id !== mine) throw new Error('الأغنية وقفت');
+      if (embed.playing && embed.progress > at + 150) break;
+      if (i % 8 === 7 && !embed.playing) ctl({ cmd: 'play' });
+    }
+  }
+}
+const sources = () => ['spotify', 'youtube', 'soundcloud'].filter(usable);
+async function resume(s) {
+  if (onEmbed()) ctl({ cmd: 'stop' });
+  embed.playing = false; const { playing, ...was } = s.q; Object.assign(q, was, { startedAt: Date.now(), seen: false });
+  if (!was.items.length) return spotify.restore(s.spotify).catch(() => {});
+  if (!playing) { q.items = []; q.index = -1; return; } // it was paused: leave it quiet
+  if (current().source === 'spotify') return spotify.restore(s.spotify).catch(() => {});
+  await playIndex(q.index).catch(() => {});
+}
 function stopQueue() {
   if (onEmbed()) ctl({ cmd: 'stop' });
   q.items = []; q.index = -1; q.name = null; embed.playing = false;
@@ -249,7 +281,7 @@ async function nowItem() {
 // state from the little screen (renderer): progress, play/pause, song ended
 function onEmbedState(m) {
   if (!onEmbed()) return;
-  if (m.type === 'state' && m.source === current().source) { embed.playing = m.playing; embed.progress = m.progress; embed.duration = m.duration || embed.duration; embed.at = Date.now(); }
+  if (m.type === 'state' && m.source === current().source) { embed.playing = m.playing; embed.progress = m.progress; embed.ad = Boolean(m.ad); embed.duration = m.duration || embed.duration; embed.at = Date.now(); }
   if (m.type === 'ended' || m.type === 'error') advance(1).catch(() => {});
 }
 // a Spotify song inside a mixed queue: when Spotify finishes it (or moves on by itself), play the next item
@@ -297,6 +329,7 @@ function findPl(p, name) {
   return Object.keys(p).find((k) => norm(k) === n) || Object.keys(p).find((k) => norm(k).includes(n) || n.includes(norm(k))) || null;
 }
 const playlists = {
+  items() { return Object.values(readPl()).flatMap((p) => p.items || []); },
   list() { const p = readPl(); return Object.entries(p).map(([name, v]) => ({ name, count: v.items.length, sources: [...new Set(v.items.map((i) => i.source))] })); },
   create(name) {
     const p = readPl(); const have = findPl(p, name);
@@ -339,4 +372,4 @@ const playlists = {
   },
 };
 
-module.exports = { duck, stop: async () => stopQueue(), init: (fn) => { send = fn; }, mediaUrl, search, play, mix, pause, toggle, next, previous, volume, shuffle, repeat, skip, status, queue, nowPlaying, onEmbedState, playlists, NAMES };
+module.exports = { sources, hold, clip, resume, duck, stop: async () => stopQueue(), init: (fn) => { send = fn; }, mediaUrl, search, play, mix, pause, toggle, next, previous, volume, shuffle, repeat, skip, status, queue, nowPlaying, onEmbedState, playlists, NAMES };

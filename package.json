@@ -1,6 +1,6 @@
 {
   "name": "bob",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Bob & Noga - pixel-art desktop assistant",
   "main": "src/main/index.js",
   "private": true,
@@ -73,7 +73,9 @@
       "installerSidebar": "build/installerSidebar.bmp",
       "uninstallerSidebar": "build/uninstallerSidebar.bmp",
       "installerHeader": "build/installerHeader.bmp",
-      "installerLanguages": ["en_US"],
+      "installerLanguages": [
+        "en_US"
+      ],
       "language": "1033",
       "uninstallDisplayName": "Bob & Noga",
       "deleteAppDataOnUninstall": false
