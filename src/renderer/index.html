@@ -64,6 +64,7 @@
     <div id="bubble-sub"></div>
     <div id="bubble-age" class="hidden"></div>
     <div id="bubble-actions"></div>
+    <button id="bubble-wait" class="hidden"></button>
     <div id="bubble-nav">
       <button id="prev" class="icon-btn" title="اللي قبله"><svg><use href="#i-right"/></svg></button>
       <span id="page-num" dir="ltr"></span>
@@ -74,11 +75,12 @@
   <!-- Menu: search on top, then everything one click away in 3 rows:
        day (briefing / football / news / mail) · tools (music / focus / note / games) · money & recap -->
   <!-- Menu, voice first: the big mic on top (or hold Bob), then "write to Bob", ideas to say, and the tiles
-       (the 4 you use most up front, the rest under ⋯). While you talk to him it turns into the conversation. -->
+       (4 fixed ones up front, the rest under "كمان"). While you talk to him it turns into the conversation. -->
   <div id="panel" class="card hidden">
     <div id="talk-head">
-      <button type="button" id="mic-btn" title="كلّمني بالصوت (Ctrl+Shift+Space)"><svg><use href="#i-mic"/></svg></button>
+      <button type="button" id="mic-btn" title="كلّمني بالصوت"><svg><use href="#i-mic"/></svg></button>
       <div id="talk-state"><b id="talk-title"></b><small id="talk-hint"></small></div>
+      <div id="head-btns"><button type="button" id="msgs-btn" class="mini"><span>الرسايل</span></button><button type="button" id="quiet-btn" class="mini"></button></div>
     </div>
     <div id="talk" class="hidden"><div id="talk-log"></div></div>
     <form id="ask-form">
@@ -88,9 +90,9 @@
       <button type="submit" id="send-btn" title="ابعت"><svg><use href="#i-send"/></svg></button>
     </form>
     <div id="sources" class="hidden" role="radiogroup" aria-label="دوّر في"></div>
-    <div id="ideas"></div>
-    <!-- tiles: ordered by how much you use them -->
+    <!-- the same four places every time + "كمان" -->
     <div id="chips" class="main"></div>
+    <div id="ideas"></div>
     <div id="more" class="hidden"></div>
     <div id="tiles" class="hidden">
       <button data-key="briefing" data-action="briefing" style="--c:#fbbf24"><svg><use href="#i-coffee"/></svg><span>الملخص</span></button>
@@ -107,6 +109,12 @@
       <button data-key="settings" data-card="settings-card" style="--c:#94a3b8"><svg><use href="#i-gear"/></svg><span>إعدادات</span></button>
     </div>
     <button id="more-btn" style="--c:#94a3b8" title="باقي الحاجات"><svg><use href="#i-grid"/></svg><span>كمان</span></button>
+  </div>
+
+  <!-- everything he said lately -->
+  <div id="msgs-card" class="card sub hidden">
+    <div class="sub-head"><b>💬 الرسايل</b><span class="grow"></span><button id="msgs-clear" class="mini">امسح الكل</button><button class="icon-btn close-card" title="اقفل"><svg><use href="#i-x"/></svg></button></div>
+    <div id="msgs-list"></div>
   </div>
 
   <!-- notes list -->
@@ -164,6 +172,7 @@
       <div id="np-text"><div id="np-title">—</div><div id="np-artist"></div></div>
     </div>
     <div id="np-bar"><div id="np-fill"></div></div>
+    <button id="np-ad" class="hidden"></button>
     <div id="np-ctrls" dir="ltr">
       <button data-cmd="previous" title="اللي قبلها">⏮</button>
       <button data-cmd="toggle" id="np-toggle" title="تشغيل / إيقاف">▶</button>

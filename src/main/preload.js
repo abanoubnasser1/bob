@@ -4,6 +4,9 @@ contextBridge.exposeInMainWorld('bob', {
   config: () => ipcRenderer.invoke('bob:config'),
   ask: (text) => ipcRenderer.invoke('bob:ask', text),
   action: (a) => ipcRenderer.invoke('bob:action', a),
+  cancel: () => ipcRenderer.send('bob:cancel'),
+  accounts: (cmd, value) => ipcRenderer.invoke('bob:accounts', { cmd, value }),
+  hotkey: (cmd, id, combo) => ipcRenderer.invoke('bob:hotkey', { cmd, id, combo }),
   briefing: () => ipcRenderer.invoke('bob:briefing'),
   dictated: (wav) => ipcRenderer.invoke('bob:dictated', wav),
   dictateCancel: () => ipcRenderer.send('bob:dictate-cancel'),
@@ -31,7 +34,7 @@ contextBridge.exposeInMainWorld('bob', {
   quiz: (cmd, value) => ipcRenderer.invoke('bob:quiz', { cmd, value }),
   weather: () => ipcRenderer.invoke('bob:weather'),
   on: (channel, fn) => {
-    const allowed = ['bob:say', 'bob:match', 'bob:music', 'bob:gaming', 'bob:click', 'bob:blur', 'bob:cursor', 'bob:focus', 'bob:notes', 'bob:drink', 'bob:voice', 'bob:desktop', 'bob:house-cfg', 'bob:goal', 'bob:clip', 'bob:speak', 'bob:dictate', 'bob:read', 'bob:fresh', 'bob:game', 'bob:typing', 'bob:moved', 'bob:embed'];
+    const allowed = ['bob:say', 'bob:match', 'bob:music', 'bob:gaming', 'bob:click', 'bob:blur', 'bob:cursor', 'bob:focus', 'bob:notes', 'bob:drink', 'bob:voice', 'bob:desktop', 'bob:house-cfg', 'bob:goal', 'bob:clip', 'bob:speak', 'bob:dictate', 'bob:read', 'bob:fresh', 'bob:game', 'bob:typing', 'bob:moved', 'bob:embed', 'bob:quiet', 'bob:doing'];
     if (allowed.includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));
   },
 });

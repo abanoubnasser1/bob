@@ -4,8 +4,9 @@ const AnthropicMod = require('@anthropic-ai/sdk');
 const { config } = require('../config');
 
 const Anthropic = AnthropicMod.default || AnthropicMod;
-const apiKey = config.anthropic.apiKey || process.env.ANTHROPIC_API_KEY;
-const client = apiKey ? new Anthropic({ apiKey }) : null;
+let client = null;
+function reload() { const apiKey = config.anthropic.apiKey || process.env.ANTHROPIC_API_KEY; client = apiKey ? new Anthropic({ apiKey }) : null; } // again when the key changes in the settings
+reload();
 const MODEL = config.anthropic.model || 'claude-opus-5-5';
 
 const { who, ownerName, you, me } = require('../config');
@@ -40,6 +41,7 @@ const TOOLS = [
   ['subscriptions', 'الاشتراكات (Spotify, Claude...) وأسعارها ومواعيد تجديدها', {}],
   ['weekly', 'ملخص الأسبوع: نتايج الماتشات، وقت اللعب، جلسات التركيز، وأكتر مزيكا اتسمعت', {}],
   ['focus', 'وضع التركيز (بومودورو). on=true يبدأ، on=false يوقف', { on: { type: 'boolean' }, minutes: { type: 'integer', description: 'مدة جلسة التركيز بالدقايق (اختياري)' } }],
+  ['quiet', 'هدوء: المساعد يسكت ويأجل الرسايل لما المستخدم يقول سيبني في حالي / متزعجنيش / اسكت ساعة. on=false يرجع عادي', { on: { type: 'boolean' }, minutes: { type: 'integer', description: 'المدة بالدقايق، العادي 60' } }],
   ['note', 'يفتح نوتة لاصقة جديدة على الديسكتوب، ممكن بنص مبدئي', { text: { type: 'string' } }],
   ['find_files', 'يدوّر على ملفات وفولدرات وبرامج على جهاز المستخدم (اللابتوب/الكمبيوتر) بالاسم ويعرضها في الفقاعة. استخدمها لما يقول: دوّر في الجهاز، فين ملف كذا، افتحلي ملف/فولدر/برنامج كذا، عندي ملف اسمه. مش للبحث في النت', { query: { type: 'string', description: 'كلمة أو اتنين من اسم الملف/البرنامج بنفس لغة اسمه على الأغلب: أسماء الملفات والبرامج عادة إنجليزي، فاكتبها بالإنجليزي (مثلاً "السيرة الذاتية" → "CV"، "فوتوشوب" → "Photoshop"، "الفواتير" → "invoice")' } }],
   ['youtube', 'يدوّر على فيديوهات يوتيوب ويعرضها جوه الفقاعة', { query: { type: 'string' } }],
@@ -163,6 +165,7 @@ async function ask(text, handlers) {
 async function keywordRouter(text, h, err) {
   const t = text.toLowerCase().replace(/[ً-ْ]/g, ''); // without tashkeel/shadda ("شغّل" = "شغل")
   const rules = [
+    [/سيبني|متزعجنيش|اسكت|هدوء/, () => h.quiet({ on: true })],
     [/الملخص|ملخص اليوم|اقرالي|إيه الجديد|ايه الجديد/, () => h.read_briefing({})],
     [/فكّ?رني|ذكّ?رني/, () => { const r = require('./reminders').parse(text); return r ? h.remind({ text: r.text, at: r.at }) : 'قولي امتى بالظبط؟ مثلاً "فكرني بعد ساعة..." أو "فكرني الساعة ٥..."'; }],
     [/اكتب رد|رد على/, () => h.draft_reply({ who: text.replace(/.*رد علىs*/, '') })],
@@ -238,4 +241,4 @@ async function songMood({ title, artist, genres = [] }) {
   return MOODS.includes(w) ? w : null;
 }
 
-module.exports = { TOOLS, SYSTEM, system, ask, classifyEmails, pickDistinctNews, songMood, enabled: () => Boolean(client || gemKey()) };
+module.exports = { reload, TOOLS, SYSTEM, system, ask, classifyEmails, pickDistinctNews, songMood, enabled: () => Boolean(client || gemKey()) };

@@ -8,6 +8,8 @@
   const NAME = cfg.persona?.name || 'بوب'; // بوب or نوجا
   const S = A.scale || 4;
   // Christmas patch: 9 Dec 2026 .. 7 Jan 2027 -> Santa outfit, festive menu, jingle
+  const keyName = (k) => String(k || '').replace(/Control/g, 'Ctrl');
+  let hot = cfg.hotkeys || { voice: 'Control+Shift+Space', type: 'Control+Alt+D', translate: 'Control+Alt+T', prompt: 'Control+Alt+P' };
   const isXmas = () => { const d = new Date(); return d >= new Date(2026, 11, 9) && d < new Date(2027, 0, 8); };
   let XMAS = isXmas();
   document.body.classList.toggle('xmas', XMAS);
@@ -102,14 +104,13 @@
   for (const b of clipBar.querySelectorAll('button[data-a]')) {
     b.onclick = async () => {
       const action = b.dataset.a; hideClip();
-      thinking();
-      const r = await api.action({ id: 'clip', input: { action, text: clipText } });
-      if (r) say(Array.isArray(r) ? r : [{ text: r }]);
+      const w = thinking({ translate: '🌍 بترجم', summarize: '📝 بلخّص', fix: '✏️ بصحّح', reply: '✍️ بكتب رد', prompt: '✨ بحسّن البرومبت' }[action]);
+      done(w, await api.action({ id: 'clip', input: { action, text: clipText } }));
     };
   }
   $('clip-x').onclick = hideClip;
   api.on('bob:clip', ({ text }) => {
-    if (bob.focus || bob.match) return;
+    if (quiet.reason || bob.match) return;
     clipText = text;
     $('clip-prev').textContent = text.replace(/\s+/g, ' ').slice(0, 60) + (text.length > 60 ? '…' : '');
     clipBar.classList.remove('hidden');
@@ -118,12 +119,38 @@
   });
 
   // ---------------- speech bubble ----------------
-  let pages = [], page = 0, hideTimer = null;
+  let pages = [], page = 0, hideTimer = null, sticky = false, own = false, work = null;
   const R = { src: null, token: 0 }; // briefing read out loud (see readAloud)
   const RD = { on: false, paused: false, i: -1, later: null, timer: null }; // reader: caption + pause / stop
+  // ---- messages: the ones he starts by himself wait for the bubble to be free, and everything stays in a list ----
+  // entry: { id, at, pages, unread }. Kept on this PC only, the last 25
+  let msgs = []; try { msgs = JSON.parse(localStorage.getItem('bob.msgs') || '[]'); } catch {}
+  const waiting = []; let shown = null, quiet = cfg.quiet || { reason: null, until: 0 };
+  const saveMsgs = () => { try { localStorage.setItem('bob.msgs', JSON.stringify(msgs)); } catch {} paintMsgs(); };
+  const unread = () => msgs.filter((m) => m.unread).length;
+  const seen = (m) => { if (m?.unread) { m.unread = false; saveMsgs(); } };
+  function remember(p, isNew) {
+    const m = { id: Date.now() + Math.random(), at: Date.now(), pages: p.map(({ set, updating, ...x }) => x), unread: isNew };
+    if (JSON.stringify(msgs[0]?.pages) === JSON.stringify(m.pages)) msgs.shift(); // the same thing again: once is enough
+    msgs = [m, ...msgs].slice(0, 25); saveMsgs(); return m;
+  }
+  const taken = () => pages.length || RD.on || V.state !== 'off' || D.rec || games.active;
+  setInterval(() => { if (waiting.length && !taken()) nextMsg(); }, 1200);
+  function nextMsg() { const w = waiting.shift(); if (w) say(w.p, { ...w.opts, notice: null, entry: w.m, sticky: w.opts.notice === 'urgent', own: true }); }
   function say(list, opts = {}) {
+    const p = [].concat(list).map((x) => (typeof x === 'string' ? { text: x } : x));
+    if (opts.notice) {
+      const m = opts.notice === 'ping' ? null : remember(p, true);
+      if (opts.keep) return;
+      waiting.push({ p, opts, m });
+      if (!taken()) nextMsg(); else renderWaiting();
+      return;
+    }
     if (RD.on && !opts.reading) { RD.later = list; return; } // he's reading the briefing: show it when he's done
-    pages = withRead([].concat(list).map((p) => (typeof p === 'string' ? { text: p } : p))); page = 0; freshPages = null;
+    if (!opts.own && !opts.replay && !opts.live && !p[0]?.set && !p.some((x) => x.kind === 'art' || x.kind === 'greet') && p.reduce((n, x) => n + (x.text || '').length, 0) > 60) shown = remember(p, false); // an answer worth going back to
+    else shown = opts.entry || null;
+    clearInterval(work?.tick); work = null; sticky = Boolean(opts.sticky); own = Boolean(opts.own);
+    pages = withRead(p); page = 0; freshPages = null;
     bob.ducked = false; // he comes up to tell you
     if (opts.mood) { bob.mood = opts.mood; bob.moodUntil = performance.now() + (opts.mood === 'angry' ? 4000 : 8000); }
     if (opts.mood === 'celebrate' || opts.mood === 'angry') bob.vy = -9;
@@ -149,8 +176,23 @@
     if (page === 0) { pages = withRead(p); render(); } else { freshPages = withRead(p); renderAge(pages[page]); }
   });
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function renderWaiting() { // "2 more are waiting" under what you're reading
+    const n = waiting.length, b = $('bubble-wait'); b.classList.toggle('hidden', !n || !pages.length); if (!n) return;
+    const u = waiting.find((w) => w.opts.notice === 'urgent');
+    b.classList.toggle('urgent', Boolean(u));
+    b.textContent = u ? `${firstLine(u.p[0])} ←` : n === 1 ? '💬 فيه رسالة كمان ←' : `💬 فيه ${n.toLocaleString('ar-EG')} رسايل كمان ←`;
+    b.onclick = () => { if (u) { waiting.splice(waiting.indexOf(u), 1); waiting.unshift(u); } seen(shown); nextMsg(); };
+  }
+  const firstLine = (p) => (p.title || p.text || '').split('\n')[0];
+  // long text is set in a clear font; a short first line on top of it stays a pixel title
+  function renderText(t, text) {
+    const long = text.length > 70 || text.includes('\n'), nl = text.indexOf('\n');
+    t.textContent = ''; t.classList.toggle('long', long);
+    if (long && nl > 0 && nl < 60 && text.length > nl + 12) t.append(el('b', 'tx-title', text.slice(0, nl)), text.slice(nl + 1).replace(/^\n+/, ''));
+    else t.textContent = text;
+  }
   function render() {
-    clearTimeout(hideTimer);
+    clearTimeout(hideTimer); renderWaiting();
     if (!pages.length) { bubble.classList.add('hidden'); stopReading(); return; }
     const p = pages[page];
     bubble.classList.remove('hidden', 'thinking');
@@ -162,7 +204,8 @@
     else if (p.kind === 'art') { // painting of the day: the picture + its name
       t.innerHTML = ''; const fig = el('div', 'art'); const im = el('img'); im.src = p.img; im.alt = ''; fig.append(im, el('div', 'art-cap', p.text)); t.append(fig);
     }
-    else t.textContent = p.text;
+    else renderText(t, String(p.text ?? ''));
+    if (p.fixtures || p.rows || p.kind === 'answer' || p.kind === 'art') t.classList.remove('long');
     t.classList.toggle('link', Boolean(p.link));
     t.onclick = p.link ? () => api.open(p.link) : null;
     $('bubble-sub').textContent = p.sub || '';
@@ -174,23 +217,32 @@
       if (p.ready) ctl('i-next', 'اللي بعده', () => RD.skip?.());
       ctl('i-stop', 'كفاية', () => readerStop());
     }
+    if (p.wait) { const b = el('button', 'ghost', yx('خلاص، مش عايز', 'خلاص، مش عايزة')); b.onclick = cancelWork; acts.appendChild(b); }
     for (const action of [].concat(p.actions || p.action || [])) {
       const b = document.createElement('button');
       b.innerHTML = `<svg><use href="#${action.id === 'open' ? 'i-link' : action.id === 'copy' ? 'i-copy' : 'i-bolt'}"/></svg>`;
       b.append(action.label);
       b.onclick = async () => {
-        b.disabled = true;
-        const r = await api.action(action);
+        b.disabled = true; seen(shown);
+        if (action.id === 'msgs') { pages = []; render(); openMenu(true); if (isHidden($('msgs-card'))) toggleCard($('msgs-card')); return; }
+        const slow = action.id === 'pages' || action.id === 'draft_reply' || action.id === 'ask_claude';
+        const w = slow ? thinking(DOING[action.name] || DOING[action.id]) : null, r = await api.action(action);
+        if (w) { done(w, r); return; }
         b.disabled = false;
         if (r) say(Array.isArray(r) ? r : [{ text: r }]);
       };
       acts.appendChild(b);
     }
+    if (own && !quiet.reason) { const b = el('button', 'ghost', gx('🌙 سيبني ساعة', '🌙 سيبيني ساعة')); b.title = 'الرسايل هتستناك في القايمة'; b.onclick = () => { seen(shown); pages = []; render(); setQuiet(true); }; acts.appendChild(b); }
     $('bubble-nav').style.display = pages.length > 1 ? 'flex' : 'none';
     $('page-num').textContent = `${page + 1} / ${pages.length}`;
     bubble.classList.toggle('reading', Boolean(p.reading));
-    if (p.reading) return;
-    hideTimer = setTimeout(() => { if (!hovering) { pages = []; render(); } }, page === pages.length - 1 ? 30000 : 90000);
+    if (p.reading || p.wait || sticky) return; // a reminder stays until you've seen it
+    // time to read it: longer text stays longer. While the mouse is on it, it waits
+    const words = p.rows ? p.rows.reduce((n, r) => n + String(r.label).length + String(r.sub || '').length, 0) : String(p.text || '').length;
+    const ms = page === pages.length - 1 ? Math.min(120e3, Math.max(own ? 25e3 : 40e3, words * 90)) : 90e3;
+    const hide = () => { if (hovering) { hideTimer = setTimeout(hide, 5000); return; } pages = []; render(); };
+    hideTimer = setTimeout(hide, ms);
   }
   // match cards: team-coloured stripe, both crests, kickoff time in the middle
   function renderFixtures(box, p) {
@@ -271,7 +323,7 @@
       const end = el('div', 'ls-end');
       if (!r.img) end.append(el('div', 'ls-value', r.value ?? ''));
       if (r.reveal) end.append(iconBtn('i-folder', 'افتح الفولدر', () => api.openItem({ ...r.open, reveal: true })));
-      if (r.act) end.append(iconBtn(r.act.icon || 'i-bolt', r.act.title || '', async () => { thinking(); const res = await api.action(r.act); if (res) say(Array.isArray(res) ? res : [{ text: res }]); }));
+      if (r.act) end.append(iconBtn(r.act.icon || 'i-bolt', r.act.title || '', async () => { const w = thinking(DOING[r.act.id]); done(w, await api.action(r.act)); }));
       row.append(lead, mid, end);
       if (r.title) row.title = r.title;
       if (r.open) {
@@ -285,32 +337,87 @@
 
   $('next').onclick = () => { if (page < pages.length - 1) { page++; render(); } };
   $('prev').onclick = () => { if (page > 0) { page--; render(); } };
-  $('bubble-close').onclick = () => { pages = []; render(); };
+  $('bubble-close').onclick = () => { if (work) return cancelWork(); seen(shown); pages = []; render(); };
+  bubble.addEventListener('pointerenter', () => seen(shown));
 
-  function thinking() {
-    pages = [{ text: 'ثواني' }]; page = 0; render();
+  // ---- waiting for something: says what he's doing, counts when it takes long, and can be cancelled ----
+  // const w = thinking('...'); const r = await ...; done(w, r) - an answer you cancelled (or moved on from) is dropped
+  const DOING = { football: '⚽ بجيب الماتشات', news: '📰 بقرا الأخبار', emails: '📩 ببص على الإيميلات', prices: '💵 بشوف الأسعار', play_music: '🎧 بدوّر على الأغنية', play_mix: '🎶 بجمّع الأغاني', weather: '🌤️ بشوف الجو', web_answer: '🔎 بدوّر في النت', find_files: '📁 بدوّر في الجهاز', youtube: '▶️ بدوّر على يوتيوب', screen_summary: '🖥️ ببص على الشاشة', draft_reply: '✍️ بكتب الرد', free_games: '🎮 بدوّر على الألعاب', pc_health: '💻 بفحص الجهاز', weekly: '📅 بجمّع الأسبوع', subscriptions: '💳 بشوف الاشتراكات' };
+  function thinking(label = '🤔 بفكر') {
+    clearInterval(work?.tick);
+    const w = work = { at: Date.now(), label };
+    seen(shown); shown = null; sticky = own = false;
+    pages = [{ text: label, wait: true }]; page = 0; render();
     bubble.classList.add('thinking');
+    w.tick = setInterval(() => {
+      const s = Math.round((Date.now() - w.at) / 1000);
+      if (work !== w || !pages[0]?.wait) { clearInterval(w.tick); return; }
+      if (s >= 5) $('bubble-sub').textContent = `${s.toLocaleString('ar-EG')} ثانية${s >= 15 ? ` - النت بطيء شوية، لسه ${gx('شغال', 'شغالة')}` : ''}`;
+    }, 1000);
+    return w;
   }
+  function done(w, r, opts) {
+    if (work !== w) return false; clearInterval(w.tick); work = null;
+    if (r == null) { if (pages[0]?.wait) { pages = []; render(); } return false; } // he answered some other way
+    say(r, opts); return true;
+  }
+  function cancelWork() { clearInterval(work?.tick); work = null; api.cancel(); pages = []; render(); }
+  api.on('bob:doing', (name) => { if (!work || !pages[0]?.wait || !DOING[name]) return; pages[0].text = DOING[name]; $('bubble-text').textContent = DOING[name]; });
+
+  // ---- "leave me for an hour" + the list of messages ----
+  const setQuiet = (on) => api.action({ id: 'quiet', input: { on, minutes: 60 } });
+  function paintMsgs() {
+    const n = unread(), b = $('msgs-btn'), q = $('quiet-btn');
+    b.querySelector('span').textContent = n ? `الرسايل (${n.toLocaleString('ar-EG')})` : 'الرسايل'; b.classList.toggle('new', n > 0);
+    const at = new Date(quiet.until).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+    q.classList.toggle('on', Boolean(quiet.reason));
+    q.textContent = quiet.reason === 'hour' ? `🌙 لحد ${at}` : quiet.reason === 'focus' ? '🍅 وقّف التركيز' : quiet.reason === 'gaming' ? `🎮 ${gx('ساكت', 'ساكتة')}` : gx('🌙 سيبني ساعة', '🌙 سيبيني ساعة');
+    q.title = quiet.reason === 'hour' ? yx('دوس عشان أرجع أكلمك', 'دوسي عشان أرجع أكلمك') : quiet.reason ? '' : 'مفيش رسايل ولا صوت لمدة ساعة، غير تذكيراتك. الباقي هيستنى في الرسايل';
+    if (!isHidden($('msgs-card'))) renderMsgs();
+  }
+  $('quiet-btn').onclick = async () => {
+    if (quiet.reason === 'focus') { const r = await api.action({ id: 'focus' }); if (r) say([{ text: r }]); return; }
+    if (quiet.reason !== 'gaming') setQuiet(quiet.reason !== 'hour');
+  };
+  $('msgs-btn').onclick = () => toggleCard($('msgs-card'));
+  let quietFrom = 0;
+  api.on('bob:quiet', (q) => {
+    const was = quiet.reason; quiet = q; if (q.reason && !was) quietFrom = Date.now();
+    paintMsgs(); renderTalk(); if (pages.length && own) render();
+    if (!was || q.reason) return; // over: what came meanwhile, in one line
+    const n = msgs.filter((m) => m.unread && m.at >= quietFrom).length;
+    if (n) { waiting.unshift({ p: [{ text: `👋 ${yx('وانت مشغول جالك', 'وانتي مشغولة جالك')} ${n === 1 ? 'رسالة' : n === 2 ? 'رسالتين' : `${n.toLocaleString('ar-EG')} ${n < 11 ? 'رسايل' : 'رسالة'}`}`, actions: [{ id: 'msgs', label: 'وريني' }] }], opts: { notice: 'normal' }, m: null }); if (!taken()) nextMsg(); }
+  });
+  function renderMsgs() {
+    const box = $('msgs-list'); box.textContent = '';
+    if (!msgs.length) { box.append(el('div', 'nt-empty', 'مفيش رسايل لسه\nأي حاجة أقولها هتلاقيها هنا')); return; }
+    for (const m of msgs) {
+      const p = m.pages[0] || {}, line = firstLine(p) || '🖼️', emoji = /^\p{Extended_Pictographic}\uFE0F?/u.exec(line)?.[0];
+      const row = el('button', `ms${m.unread ? ' new' : ''}`), mid = el('div', 'ms-mid');
+      const rest = p.rows ? p.rows.map((r) => r.label).join('، ') : String(p.text || '').split('\n').slice(1).join(' ') || p.sub || '';
+      mid.append(el('div', 'ms-line', emoji ? line.slice(emoji.length).trim() : line), el('div', 'ms-sub', `${ago(m.at)}${rest ? ` · ${rest}` : ''}`));
+      row.append(el('div', 'ms-ic', emoji || '💬'), mid);
+      row.onclick = () => { seen(m); say(m.pages, { replay: true, entry: m }); };
+      box.append(row);
+    }
+  }
+  $('msgs-clear').onclick = () => { msgs = []; saveMsgs(); };
 
   // ---------------- menu ----------------
   // The menu stays open while you use it: results (bubble) and the music player open ON TOP of it.
   function openMenu(noFocus) {
     bob.ducked = false;
     if (isHidden(panel)) {
-      layoutTiles(); renderIdeas(); renderTalk();
+      renderIdeas(); renderTalk(); paintMsgs();
       panel.classList.remove('hidden');
       jingle();
-      let seen = true; try { seen = Boolean(localStorage.getItem('bob.helpSeen')); } catch {}
-      if (!seen && V.state === 'off') { toggleCard(helpCard); return; } // first time: show what he can do
       if (!noFocus && V.state === 'off') setTimeout(() => $('ask-input').focus(), 30);
     }
   }
   async function ask(text) {
-    thinking();
-    const reply = await api.ask(text);
-    if (reply == null) return; // he's already doing it (e.g. reading the briefing)
-    say(String(reply).split(/\n{2,}/).filter(Boolean).map((t) => ({ text: t })));
-    gesture(reply);
+    const w = thinking();
+    const reply = await api.ask(text); // null: he's already doing it (e.g. reading the briefing)
+    if (done(w, reply == null ? null : String(reply).split(/\n{2,}/).filter(Boolean).map((t) => ({ text: t })))) gesture(reply);
   }
   // Gemini has no official "?q=" link, so it opens Google AI Mode (Gemini-powered) with the query.
   const SOURCES = [
@@ -344,7 +451,7 @@
     $('source-tag').style.setProperty('--sc', cur.color);
     $('source-name').textContent = cur.label;
     $('search-btn').classList.toggle('on', !isHidden($('sources')));
-    $('ask-input').placeholder = cur.id === 'bob' ? `قول لـ${NAME} أي حاجة: سؤال، أغنية، دوّرلي على...` : cur.hint || `دوّر في ${cur.label}...`;
+    $('ask-input').placeholder = cur.id === 'bob' ? `اكتب لـ${NAME}...` : cur.hint || `دوّر في ${cur.label}...`;
   }
   const setSource = (id) => { source = id; renderSources(); };
   renderSources();
@@ -372,13 +479,15 @@
       : h >= 12 && h < 18
         ? [['🍅', 'ابدأ تركيز ٢٥ دقيقة', { id: 'focus' }], ['📰', 'إيه آخر الأخبار؟'], ['🎧', 'شغّل مزيكا تركيز']]
         : [[cfg.teams?.length ? '⚽' : '📰', cfg.teams?.length ? 'فيه ماتشات النهارده؟' : 'إيه آخر الأخبار؟'], ['🎧', 'شغّل حاجة هادية'], ['📝', female ? 'فكّريني بكرة الصبح' : 'فكّرني بكرة الصبح']];
-    list.splice(1, 0, ['🎮', 'يلا نلعب', { id: 'game', input: { game: 'menu' } }]);
     if (XMAS) list.unshift(new Date().getMonth() === 0 ? ['🎄', female ? 'كل سنة وانتي طيبة!' : 'كل سنة وانت طيب!']
       : [['🎄', 'شغّل أغاني كريسماس'], ['🎅', 'فاضل كام يوم على الكريسماس؟'], ['❄️', 'إيه أحلى أفلام كريسماس؟'], ['🎁', 'اقترح هدية كريسماس']][new Date().getDate() % 4]);
     const box = $('ideas'); box.textContent = '';
-    for (const [icon, text, action] of list.slice(0, 3)) {
-      const b = el('button', null, `${icon} ${text}`);
+    let known = true; try { known = Boolean(localStorage.getItem('bob.helpSeen')); } catch {}
+    const [icon, text, action] = known ? list[Math.floor(Date.now() / 36e5) % list.length] : ['✨', yx('أول مرة؟ شوف أقدر أعمل إيه', 'أول مرة؟ شوفي أقدر أعمل إيه'), 'help'];
+    {
+      const b = el('button', null, `${icon} ${known ? 'جرّب: ' : ''}${text}`);
       b.onclick = async () => {
+        if (action === 'help') { if (isHidden(helpCard)) toggleCard(helpCard); return; }
         if (!action) return ask(text);
         const r = await api.action(action); if (r) say(Array.isArray(r) ? r : [{ text: r }]);
       };
@@ -386,29 +495,21 @@
     }
   }
 
-  // tiles: the 4 you use most stay up front (in their usual order, so nothing jumps around), the rest under "كمان".
-  // Re-sorted only when the menu opens, never while you're using it.
-  const FIRST = ['player', 'notes', 'focus'];
+  // tiles: the same four are always up front, in the same place; the rest is under "كمان"
+  const FIRST = ['briefing', 'emails', 'player', 'play'];
   const ALL_TILES = [...document.querySelectorAll('#tiles button')].filter((b) => b.dataset.key !== 'football' || cfg.teams?.length);
-  ALL_TILES.forEach((b, i) => { b.dataset.i = i; });
-  let uses = {}; try { uses = JSON.parse(localStorage.getItem('bob.uses') || '{}'); } catch {}
-  function layoutTiles() {
-    const score = (b) => (uses[b.dataset.key] || 0) + (FIRST.includes(b.dataset.key) ? 3 - FIRST.indexOf(b.dataset.key) * 0.1 : 0);
-    const top = ALL_TILES.filter((b) => !['help', 'settings'].includes(b.dataset.key)).sort((a, b) => score(b) - score(a)).slice(0, 3).sort((a, b) => a.dataset.i - b.dataset.i);
-    $('chips').append(...top, $('more-btn'));
-    $('more').append(...ALL_TILES.filter((b) => !top.includes(b)));
-  }
-  const used = (key) => { uses[key] = (uses[key] || 0) + 1; try { localStorage.setItem('bob.uses', JSON.stringify(uses)); } catch {} };
+  $('chips').append(...FIRST.map((k) => ALL_TILES.find((b) => b.dataset.key === k)), $('more-btn'));
+  $('more').append(...ALL_TILES.filter((b) => !FIRST.includes(b.dataset.key)));
 
   // results shown inside Bob: files/apps on this PC, Gemini answer, YouTube videos
   let searchSeq = 0;
   async function searchInside(s, q, live = false) {
     const seq = ++searchSeq;
-    if (!live) thinking();
+    const w = live ? null : thinking({ files: `📁 بدوّر على "${q}" في الجهاز`, youtube: `▶️ بدوّر على "${q}" في يوتيوب` }[s.id] || '🔎 بدوّر في النت');
     const r = await api.search(s.id, q);
     if (seq !== searchSeq) return; // a newer search already started
     if (live && !(r[0]?.rows?.length)) return; // while typing, only show when there's something
-    say(r);
+    if (w) done(w, r); else say(r, { live: true });
   }
   let liveTimer = null;
   $('ask-input').addEventListener('input', () => {
@@ -429,18 +530,16 @@
     $('more').classList.toggle('hidden', !open); $('more-btn').classList.toggle('on', open);
   };
   ALL_TILES.forEach((b) => (b.onclick = () => busy(b, async () => {
-    const d = b.dataset; used(d.key);
+    const d = b.dataset;
     if (d.card) toggleCard($(d.card));
     else if (d.action === 'drink') { const r = await api.action({ id: 'drank' }); if (r) say([{ text: r }]); }
     else if (d.pages) {
-      thinking();
-      const r = await api.action({ id: 'pages', name: d.pages });
-      say(Array.isArray(r) ? r : [{ text: r || 'مفيش حاجة جديدة' }]);
+      const w = thinking(DOING[d.pages]);
+      done(w, (await api.action({ id: 'pages', name: d.pages })) || 'مفيش حاجة جديدة');
     } else if (d.tool) {
-      thinking();
-      const r = await api.action({ id: d.tool });
-      say(Array.isArray(r) ? r : [{ text: r || 'تمام' }]);
-    } else if (d.action === 'briefing') { thinking(); say(await api.briefing(), { mood: 'coffee' }); }
+      const w = thinking(DOING[d.tool]);
+      done(w, (await api.action({ id: d.tool })) || 'تمام');
+    } else if (d.action === 'briefing') { const w = thinking('☕ بجمّعلك الجو والإيميلات والأخبار'); done(w, await api.briefing(), { mood: 'coffee' }); }
     else if (d.action === 'player') { isHidden(player) ? openPlayer() : closePlayer(); }
     else if (d.action === 'focus') { const r = await api.action({ id: 'focus' }); if (r) say([{ text: r }]); }
     else if (d.ask) ask(d.ask);
@@ -449,7 +548,7 @@
     if (e.key !== 'Escape') return;
     if (games.active) { games.stop(); return; }
     const card = CARDS.find((c) => !isHidden(c));
-    if (!isHidden(bubble)) { pages = []; render(); } else if (!isHidden(player)) closePlayer();
+    if (work && !isHidden(bubble)) cancelWork(); else if (!isHidden(bubble)) { seen(shown); pages = []; render(); } else if (!isHidden(player)) closePlayer();
     else if (card) { card.classList.add('hidden'); if (card === playCard) play.leave(); } else if (!isHidden(panel)) closeMenu(); else if (V.state !== 'off') api.voice('stop');
   });
   function closeMenu() {
@@ -461,7 +560,7 @@
   // ---------------- cards above the menu: notes list + settings ----------------
   const notesCard = $('notes-card'), settingsCard = $('settings-card'), screenCard = $('screen-card'), helpCard = $('help-card');
   const playCard = $('play-card');
-  const CARDS = [notesCard, settingsCard, screenCard, helpCard, playCard];
+  const CARDS = [notesCard, settingsCard, screenCard, helpCard, playCard, $('msgs-card')];
   function toggleCard(card) {
     const open = isHidden(card);
     for (const c of CARDS) c.classList.add('hidden');
@@ -473,16 +572,17 @@
     else if (card === screenCard) refreshScreen();
     else if (card === helpCard) renderHelp();
     else if (card === playCard) play.menu();
-    else api.settings().then(renderSettings);
+    else if (card === $('msgs-card')) renderMsgs();
+    else { setOpen = setWant || 'alerts'; setWant = null; api.settings().then(renderSettings); }
   }
 
   // "what can I do?": everything he does, how to get to it, and lines to try (tapping one asks him)
-  function renderHelp() {
+  function renderHelp(all = false) {
     const girl = cfg.persona?.female, f = cfg.owner?.female;
     const say_ = (m, w) => (f ? w : m); // you: boy / girl
     $('help-title').textContent = `✨ ${NAME} ${girl ? 'تقدر' : 'يقدر'} ${girl ? 'تعمل' : 'يعمل'} إيه؟`;
     const T = [
-      ['🎙️', 'كلّمه بصوتك', `دوس على المايك الكبير، أو اضغط مطوّل على ${NAME}، أو Ctrl+Shift+Space من أي مكان. ${say_('اتكلم', 'اتكلمي')} عادي وهو ${girl ? 'هترد' : 'هيرد'} ${girl ? 'وتنفّذ' : 'وينفّذ'}.`, []],
+      ['🎙️', 'كلّمه بصوتك', `دوس على المايك الكبير، أو اضغط مطوّل على ${NAME}، أو ${keyName(hot.voice)} من أي مكان. ${say_('اتكلم', 'اتكلمي')} عادي وهو ${girl ? 'هترد' : 'هيرد'} ${girl ? 'وتنفّذ' : 'وينفّذ'}.`, []],
       ['☕', 'ملخص الصبح', `أول ما الجهاز يفتح: الجو والإيميلات والأخبار${cfg.teams?.length ? ' والماتشات' : ''}. ${girl ? 'تقراه' : 'يقراه'} بصوت ${girl ? 'وتقدر' : 'وتقدر'} ${say_('تتخطى', 'تتخطي')} أي خبر بـ ⏭.`, ['اقرالي الملخص']],
       ['📩', 'الإيميلات', 'بيقولك على المهم بس، ويكتبلك مسودة رد (عمره ما يبعت لوحده)، ويلم الرسايل اللي ملهاش لازمة.', ['فيه إيميلات مهمة؟']],
       ...(girl ? [
@@ -496,7 +596,7 @@
       ['🍅', 'وضع التركيز', `تايمر بومودورو، ولو فتحت يوتيوب وقت التركيز ${girl ? 'هتزعقلك' : 'هيزعقلك'} 😤`, ['ابدأ تركيز ٢٥ دقيقة']],
       ['📝', 'نوتات وتفكير', 'نوتات لاصقة على الديسكتوب، و"فكّرني" في أي وقت.', [say_('فكّرني بعد ساعة أكلم ماما', 'فكّريني بعد ساعة أكلم ماما')]],
       ['💧', 'تذكير المية', 'كل شوية يفكّرك تشرب مية (من الإعدادات تغيّر المدة).', []],
-      ['⌨️', 'الكتابة بالصوت', 'Ctrl+Alt+D ' + say_('اتكلم', 'اتكلمي') + ' وهو يكتب مكان الماوس · Ctrl+Alt+T يترجم وهو بيكتب · Ctrl+Alt+P يحسّن الكلام المتعلّم.', []],
+      ['⌨️', 'الكتابة بالصوت', keyName(hot.type) + ' ' + say_('اتكلم', 'اتكلمي') + ' وهو يكتب مكان الماوس · ' + keyName(hot.translate) + ' يترجم وهو بيكتب · ' + keyName(hot.prompt) + ' يحسّن الكلام المتعلّم.', []],
       ['📋', 'مساعد النسخ', 'لما ' + say_('تنسخ', 'تنسخي') + ' كلام يعرض عليك: ترجم / لخّص / صحّح.', []],
       ['🖥️', 'الشاشة والملفات', 'يلخّص اللي على الشاشة، ويقفل ويصغّر البرامج، ويدوّر على أي ملف أو برنامج في الجهاز (🔎 ← الجهاز).', []],
       ['🔎', 'البحث والأسئلة', 'اكتبله أو قوله أي حاجة وهو يفهم: يجاوبك بنفسه، أو يدوّر في جوجل/يوتيوب/الجهاز، أو يشغّل من سبوتيفاي. ولو عايز مكان معين دوس 🔎.', ['دوّرلي على مطاعم سوشي قريبة', 'مين كسب كاس العالم ٢٠٢٢؟']],
@@ -517,28 +617,30 @@
       ['🫳', 'شيله وحرّكه', `اسحب${say_('', 'ي')}${him} لأي مكان على الشاشة. لو سبت${say_('', 'ي')}${him} في الهوا ${v('هيقع ويدوخ', 'هتقع وتدوخ')} 😵، وفي البيت ${v('بيتحط', 'بتتحط')} مكان ما ${say_('تسيب', 'تسيبي')}${him}.`, []],
       ['🏠', 'جوه البيت', `${say_('دوس', 'دوسي')} على أي حاجة في البيت (السرير، المكتب، التلاجة، الكنبة...) و${he} ${v('يروح يعملها', 'تروح تعملها')}، ولو ${say_('دوست', 'دوستي')} على ${cfg.pets === 'ducks' || (cfg.pets == null && girl) ? 'البطتين' : 'بندق'} ${v('يلعب', 'تلعب')} ${cfg.pets === 'ducks' || (cfg.pets == null && girl) ? 'معاهم' : 'معاه'}.`, []],
       ['🗣️', 'كلّم' + him + ' عادي', `مش محتاج أوامر محددة: "${v('شغّل', 'شغّلي')} عمرو دياب"، "دوّر على لابتوب في جوجل"، "الجو بكرة إيه؟"، "${v('افتكر', 'افتكري')} إن قهوتي من غير سكر"، "${v('فكّرني', 'فكّريني')} الساعة ٥ أكلم ماما".`, [v('افتكر إن قهوتي من غير سكر', 'افتكري إن قهوتي من غير سكر')]],
-      ['⌨️', 'من أي مكان', 'Ctrl+Shift+Space تكلّم' + him + ' من غير ما تفتح القايمة · Esc يقفل أي حاجة مفتوحة.', []],
+      ['⌨️', 'من أي مكان', keyName(hot.voice) + ' تكلّم' + him + ' من غير ما تفتح القايمة · Esc يقفل أي حاجة مفتوحة.', []],
     ];
     const box = $('help-list'); box.textContent = '';
-    box.append(el('div', 'st-group', `🤝 إزاي ${say_('تتعامل', 'تتعاملي')} مع ${NAME}`));
-    for (const [icon, title, how, tries] of HOW) {
-      const row = el('div', 'hp'), txt = el('div', 'hp-text'); txt.append(el('b', null, title), el('div', 'hp-how', how));
-      if (tries.length) { const t = el('div', 'hp-try'); for (const q of tries) { const b = el('button', 'mini', `جرّب: ${q}`); b.onclick = () => { helpCard.classList.add('hidden'); ask(q); }; t.append(b); } txt.append(t); }
-      row.append(el('div', 'hp-icon', icon), txt); box.append(row);
-    }
-    box.append(el('div', 'st-group', `✨ ${NAME} ${v('يقدر', 'تقدر')} ${v('يعمل', 'تعمل')} إيه`));
-    for (const [icon, title, raw, tries] of T) {
-      const how = fix(raw);
-      const row = el('div', 'hp');
-      const txt = el('div', 'hp-text'); txt.append(el('b', null, title), el('div', 'hp-how', how));
-      if (tries.length) {
-        const t = el('div', 'hp-try');
-        for (const q of tries) { const b = el('button', 'mini', `جرّب: ${q}`); b.onclick = () => { helpCard.classList.add('hidden'); if (q === 'اقرالي الملخص') api.action({ id: 'read_briefing' }); else ask(q); }; t.append(b); }
-        txt.append(t);
-      }
-      row.append(el('div', 'hp-icon', icon), txt); box.append(row);
-    }
     try { localStorage.setItem('bob.helpSeen', '1'); } catch {}
+    const rowsOf = (list, flip) => { for (const [icon, title, raw, tries] of list) {
+      const row = el('div', 'hp'), txt = el('div', 'hp-text'); txt.append(el('b', null, title), el('div', 'hp-how', flip ? fix(raw) : raw));
+      if (tries.length) { const t = el('div', 'hp-try'); for (const q of tries) { const b = el('button', 'mini', `جرّب: ${q}`); b.onclick = () => { helpCard.classList.add('hidden'); if (q === 'اقرالي الملخص') api.action({ id: 'read_briefing' }); else ask(q); }; t.append(b); } txt.append(t); }
+      row.append(el('div', 'hp-icon', icon), txt); box.append(row);
+    } };
+    if (!all) { // five things are enough to start; the rest is one tap away
+      rowsOf([
+        ['💬', yx('اكتبله أو قوله', 'اكتبيله أو قوليله').replace(/له/g, gx('له', 'لها')), `سؤال، أغنية، تذكير... بالكتابة أو بالمايك (${keyName(hot.voice)}).`, []],
+        ['☕', 'الملخص والإيميلات', 'الجو والأخبار والإيميلات المهمة في مكان واحد.', []],
+        ['🎧', 'المزيكا', `${yx('اكتب', 'اكتبي')} اسم أغنية أو مزاجك، من سبوتيفاي أو يوتيوب.`, []],
+        ['🌙', `لو ${yx('مشغول', 'مشغولة')}`, `"${gx('سيبني', 'سيبيني')} ساعة"، واللي يفوتك هتلاقيه في "الرسايل".`, []],
+        ['🏠', 'البيت واللعب', `${gx('بيته', 'بيتها')} بيظهر لما الديسكتوب يفضى، و"نلعب" فيها ألعاب وهدايا.`, []],
+      ]);
+      const more = el('button', 'mini hp-more', `كل اللي ${gx('بيعمله', 'بتعمله')} (${(HOW.length + T.length).toLocaleString('ar-EG')})`); more.onclick = () => { renderHelp(true); box.scrollTop = 0; };
+      box.append(more); return;
+    }
+    box.append(el('div', 'st-group', `🤝 إزاي ${say_('تتعامل', 'تتعاملي')} مع ${NAME}`));
+    rowsOf(HOW);
+    box.append(el('div', 'st-group', `✨ ${NAME} ${v('يقدر', 'تقدر')} ${v('يعمل', 'تعمل')} إيه`));
+    rowsOf(T, true);
   }
   document.querySelectorAll('.close-card').forEach((b) => (b.onclick = () => { b.closest('.sub').classList.add('hidden'); if (b.closest('#play-card')) play.leave(); }));
   document.querySelectorAll('[data-notes]').forEach((b) => (b.onclick = () => api.notes(b.dataset.notes).then(renderNotes)));
@@ -587,10 +689,25 @@
   }
   api.on('bob:notes', (list) => { if (!isHidden(notesCard)) renderNotes(list); });
 
-  // settings: toggles that matter day to day; everything else stays in config.json
+  // settings: one section open at a time, so nothing scrolls forever
+  let setOpen = 'alerts', setWant = null;
+  function openSettings(section) {
+    pages = []; render(); bob.ducked = false; panel.classList.remove('hidden'); renderIdeas(); renderTalk(); paintMsgs();
+    setWant = section; if (!isHidden(settingsCard)) settingsCard.classList.add('hidden'); toggleCard(settingsCard);
+  }
   function renderSettings(s = {}) {
-    const box = $('settings-list'); box.textContent = '';
-    const group = (t) => box.append(el('div', 'st-group', t));
+    if (s.hotkeys) hot = s.hotkeys;
+    const list = $('settings-list'), top = list.scrollTop; list.textContent = '';
+    let box = null;
+    // a section: its title is a button; only the open one has its rows
+    const section = (id, title, note, fill) => {
+      const open = setOpen === id, head = el('button', `st-sec${open ? ' open' : ''}`, title);
+      if (note) head.append(el('small', null, note));
+      head.setAttribute('aria-expanded', String(open));
+      head.onclick = () => { setOpen = open ? null : id; renderSettings(s); };
+      list.append(head); if (!open) return;
+      box = el('div', 'st-body'); list.append(box); fill();
+    };
     const row = (icon, label, hint, control) => {
       const r = el('div', 'st'); const l = el('div', 'st-label', label);
       if (hint) l.append(el('small', null, hint));
@@ -600,22 +717,26 @@
       if (k === 'searchSource') { searchDefault = v; try { localStorage.setItem('bob.searchDefault', v); } catch {} }
       return api.settings(k, v).then(renderSettings);
     };
-    const toggle = (k) => { const b = el('button', `switch${s[k] ? ' on' : ''}`); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(Boolean(s[k]))); b.onclick = () => set(k, !s[k]); return b; };
+    const toggle = (k, label) => { const b = el('button', `switch${s[k] ? ' on' : ''}`); b.setAttribute('role', 'switch'); b.setAttribute('aria-label', label || k); b.setAttribute('aria-checked', String(Boolean(s[k]))); b.onclick = () => set(k, !s[k]); return b; };
+    const sw = (icon, label, hint, k) => row(icon, label, hint, toggle(k, label));
     const seg = (k, opts) => {
       const w = el('div', 'seg');
       for (const [v, label] of opts) { const b = el('button', s[k] === v ? 'on' : '', label); b.onclick = () => set(k, v); w.append(b); }
       return w;
     };
 
-    group('التنبيهات');
-    row('💧', 'فكّرني أشرب مية', s.waterOn ? `كل ${s.waterEvery} دقيقة` : 'مقفول', toggle('waterOn'));
-    if (s.waterOn) row('⏱️', 'كل قد إيه؟', null, seg('waterEvery', [[30, '30د'], [45, '45د'], [60, 'ساعة'], [90, '1.5س']]));
-    row('📩', 'إشعار لكل إيميل جديد', null, toggle('mailNotify'));
-    row('🎮', 'إشعار لما تنزل لعبة ببلاش', 'Epic و Steam', toggle('gamesNotify'));
-    group(NAME);
-    row('☕', 'الملخص أول ما الجهاز يفتح', null, toggle('briefingOnStartup'));
-    row('🔊', cfg.persona?.female ? `${NAME} تتكلم بصوتها` : `${NAME} يتكلم بصوته`, 'الملخص والتذكيرات', toggle('briefingVoice'));
-    {
+    section('alerts', '🔔 التنبيهات', null, () => {
+      sw('💧', gx('فكّرني أشرب مية', 'فكّريني أشرب مية'), s.waterOn ? `كل ${s.waterEvery} دقيقة` : 'مقفول', 'waterOn');
+      if (s.waterOn) {
+        row('⏱️', 'كل قد إيه؟', null, seg('waterEvery', [[30, '30د'], [45, '45د'], [60, 'ساعة'], [90, '1.5س']]));
+        sw('🗣️', gx('يقولها بصوته كمان', 'تقولها بصوتها كمان'), null, 'waterVoice');
+      }
+      sw('📩', gx('يقولي على الإيميل المهم', 'تقولي على الإيميل المهم'), 'العروض والنشرات بتروح للرسايل من غير إزعاج', 'mailNotify');
+      sw('🎮', 'لما تنزل لعبة ببلاش', 'Epic و Steam', 'gamesNotify');
+      sw('☕', 'صباح الخير أول ما الجهاز يفتح', gx('وبيجهّز الملخص', 'وبتجهّز الملخص'), 'briefingOnStartup');
+    });
+    section('me', `${GIRL ? '👧' : '🧑'} ${NAME}`, null, () => {
+      sw('🔊', gx(`${NAME} يتكلم بصوته`, `${NAME} تتكلم بصوتها`), 'الملخص والتذكيرات', 'briefingVoice');
       const vol = s.voiceVolume ?? 100;
       const w = el('div', 'st-vol'); const num = el('span', 'st-volnum', `${vol}%`);
       const r = document.createElement('input'); r.type = 'range'; r.min = 0; r.max = 100; r.step = 5; r.value = vol;
@@ -624,21 +745,99 @@
       r.onchange = () => { setVolume(Number(r.value), true); api.settings('voiceVolume', Number(r.value)); };
       w.append(r, num);
       row(vol === 0 ? '🔇' : '🔉', 'علو الصوت', null, w);
+      sw('🏠', `بيت ${NAME} على الديسكتوب`, 'بيظهر لما مفيش برامج مفتوحة', 'house');
+      if (s.screens?.length > 1) row('🖥️', gx(`${NAME} يقف على أنهي شاشة؟`, `${NAME} تقف على أنهي شاشة؟`), 'من الشمال لليمين', seg('screen', s.screens.map((x) => [x.id, x.label])));
+      sw('🥁', gx('يطبّل مع كتابتك', 'تطبّل مع كتابتك'), gx('بيعرف إن فيه زرار اتداس بس، مش أنهي زرار', 'بتعرف إن فيه زرار اتداس بس، مش أنهي زرار'), 'typing');
+      sw('📋', 'مساعد النسخ', yx('ترجم / لخّص / صحّح لما تنسخ كلام', 'ترجم / لخّص / صحّح لما تنسخي كلام'), 'clipboardHelper');
+      sw('🕹️', 'وضع الجيمنج لوحده', gx('بيسكت لما ', 'بتسكت لما ') + yx('تلعب', 'تلعبي'), 'autoGaming');
+      row('🍅', 'مدة التركيز', 'بالدقايق', seg('focusMinutes', [[25, '25'], [45, '45'], [50, '50'], [90, '90']]));
+    });
+    section('keys', '⌨️ الاختصارات', Object.keys(s.hotTaken || {}).length ? '⚠️ فيه اختصار مش شغال' : null, () => hotRows(s, row));
+    section('accounts', '🔑 المفاتيح والإيميلات', null, () => { const b = box; b.append(el('div', 'nt-empty', '...')); api.accounts('info').then((x) => accountRows(b, x)); });
+    section('other', '⚙️ حاجات تانية', null, () => {
+      const btns = el('div', 'st-btns');
+      const mk = (label, fn, cls = '') => { const b = el('button', `mini ${cls}`, label); b.onclick = fn; btns.append(b); };
+      mk(s.spotify ? '🎧 سبوتيفاي متوصل ✓' : '🎧 وصّل سبوتيفاي', () => api.app('spotify'));
+      mk('📝 افتح config.json', () => api.app('config'));
+      mk(gx(`🙈 خبّي ${NAME}`, `🙈 خبّي ${NAME}`), () => api.app('hide'));
+      mk(`⏻ اقفل ${NAME}`, () => { if (confirm(`تقفل ${NAME} خالص؟`)) api.app('quit'); }, 'danger');
+      box.append(btns); if (s.version) box.append(el('div', 'ls-foot', `إصدار ${s.version}`));
+    });
+    list.scrollTop = top;
+  }
+  // shortcuts: press the button, then the keys you want
+  function hotRows(s, row) {
+    const names = { voice: ['🎙️', `${yx('كلّم', 'كلّمي')}${gx('ه', 'ها')} بالصوت`], type: ['✍️', 'اكتب بصوتك في أي مكان'], translate: ['🌍', 'اتكلم عربي واكتب إنجليزي'], prompt: ['✨', 'حسّن البرومبت المتحدد'] };
+    for (const [id, [icon, label]] of Object.entries(names)) {
+      const b = el('button', 'mini hot', keyName(s.hotkeys?.[id])); b.dir = 'ltr';
+      row(icon, label, s.hotTaken?.[id] ? '⚠️ فيه برنامج تاني واخده - غيّره' : null, b);
+      const hint = b.parentElement.querySelector('.st-label'); if (s.hotTaken?.[id]) hint.classList.add('bad');
+      b.onclick = async () => {
+        await api.hotkey('pause'); b.textContent = '...'; b.classList.add('rec');
+        const say_ = (t) => { let x = hint.querySelector('small'); if (!x) { x = el('small'); hint.append(x); } x.textContent = t; };
+        say_(yx('دوس الاختصار الجديد (Esc للإلغاء)', 'دوسي الاختصار الجديد (Esc للإلغاء)'));
+        const end = async (combo) => {
+          removeEventListener('keydown', on, true); removeEventListener('blur', off);
+          const r = await api.hotkey(combo ? 'set' : 'resume', id, combo);
+          renderSettings({ ...s, hotkeys: r.hotkeys, hotTaken: r.hotTaken });
+          if (r.error) { const x = [...document.querySelectorAll('#settings-list .hot')][Object.keys(names).indexOf(id)]?.parentElement.querySelector('.st-label'); if (x) { x.classList.add('bad'); let m = x.querySelector('small'); if (!m) { m = el('small'); x.append(m); } m.textContent = `⚠️ ${r.error}`; } }
+        };
+        const off = () => end(null);
+        const on = (e) => {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (e.key === 'Escape') return end(null);
+          if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+          const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F\d+$/.test(e.code) ? e.code : e.code === 'Space' ? 'Space' : null;
+          if (!k || !(e.ctrlKey || e.altKey)) return say_('لازم Ctrl أو Alt مع حرف أو رقم');
+          end([e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', k].filter(Boolean).join('+'));
+        };
+        addEventListener('keydown', on, true); addEventListener('blur', off);
+      };
     }
-    row('📋', 'مساعد النسخ', 'ترجم / لخّص / صحّح لما تنسخ كلام', toggle('clipboardHelper'));
-    row('🥁', `${NAME} ${cfg.persona?.female ? 'تطبّل' : 'يطبّل'} مع كتابتك`, cfg.persona?.female ? 'بتعرف إن فيه زرار اتداس بس، مش أنهي زرار' : 'بيعرف إن فيه زرار اتداس بس، مش أنهي زرار', toggle('typing'));
-    row('🕹️', 'وضع الجيمنج لوحده', 'بيسكت لما تلعب', toggle('autoGaming'));
-    row('🏠', `بيت ${NAME} على الديسكتوب`, 'بيظهر لما مفيش برامج مفتوحة', toggle('house'));
-    if (s.screens?.length > 1) row('🖥️', `${NAME} ${cfg.persona?.female ? 'تقف' : 'يقف'} على أنهي شاشة؟`, 'من الشمال لليمين', seg('screen', s.screens.map((x) => [x.id, x.label])));
-    row('🍅', 'مدة التركيز', null, seg('focusMinutes', [[25, '25'], [45, '45'], [50, '50'], [90, '90']]));
-    group('تاني');
-    const btns = el('div', 'st-btns');
-    const mk = (label, fn, cls = '') => { const b = el('button', `mini ${cls}`, label); b.onclick = fn; btns.append(b); };
-    mk(s.spotify ? '🎧 سبوتيفاي متوصل ✓' : '🎧 وصّل سبوتيفاي', () => api.app('spotify'));
-    mk('📝 افتح config.json', () => api.app('config'));
-    mk(`🙈 خبّي ${NAME}`, () => api.app('hide'));
-    mk(`⏻ اقفل ${NAME}`, () => { if (confirm(`تقفل ${NAME} خالص؟`)) api.app('quit'); }, 'danger');
-    box.append(btns);
+  }
+  // keys + mailboxes: what's saved is never shown, only that it's there
+  function accountRows(box, info, msg) {
+    box.textContent = '';
+    const note = el('div', `ac-msg${msg?.bad ? ' bad' : ''}`, msg?.text || '');
+    const send = async (btn, cmd, value, ok) => { // answers under the form that asked
+      const was = btn.textContent; btn.disabled = true; btn.textContent = '... بجرّب';
+      const r = await api.accounts(cmd, value); btn.disabled = false; btn.textContent = was;
+      if (r.error) { note.className = 'ac-msg bad'; note.textContent = `✗ ${r.error}`; btn.closest('form')?.after(note); return; }
+      accountRows(box, r, { text: `✓ ${ok}` });
+    };
+    const field = (ph, secret) => { const i = document.createElement('input'); i.type = secret ? 'password' : 'text'; i.placeholder = ph; i.autocomplete = 'off'; i.dir = 'ltr'; i.setAttribute('aria-label', ph); return i; };
+    const form = (inputs, label, go) => { const f = el('form', 'ac-form'); const b = el('button', 'mini accent', label); b.type = 'submit'; f.append(...inputs, b); f.onsubmit = (e) => { e.preventDefault(); go(b); }; return f; };
+    const link = (label, url) => { const a = el('button', 'mini', label); a.type = 'button'; a.onclick = () => api.open(url); return a; };
+    if (msg) box.append(note);
+    const KEYS = [
+      ['gemini', '✨', 'Gemini', gx('صوته وفهمه (ببلاش)', 'صوتها وفهمها (ببلاش)'), 'https://aistudio.google.com/apikey'],
+      ['youtube', '▶️', 'يوتيوب ميوزيك', 'عشان المزيكا (ببلاش)', 'https://console.cloud.google.com/apis/library/youtube.googleapis.com'],
+      ['spotify', '🎧', 'Spotify Client ID', 'محتاج حساب Premium', 'https://developer.spotify.com/dashboard'],
+      ['claude', '🧠', 'Claude', 'اختياري، بفلوس', 'https://console.anthropic.com/settings/keys'],
+    ];
+    for (const [name, icon, title, hint, url] of KEYS) {
+      const have = info.keys?.[name], r = el('div', 'st'), l = el('div', 'st-label', title); l.append(el('small', null, have ? '✓ محفوظ' : hint));
+      const b = el('button', 'mini', have ? 'غيّره' : 'ضيفه'); let f = null;
+      b.onclick = () => {
+        if (f) { f.remove(); f = null; return; }
+        const i = field('الصق المفتاح هنا', true); f = form([i], 'احفظ', (btn) => i.value.trim() && send(btn, 'key', { name, key: i.value }, `${title} شغال`));
+        const x = el('div', 'ac-links'); x.append(link('منين أجيبه؟', url));
+        if (have) { const d = el('button', 'mini danger', 'شيله'); d.type = 'button'; d.onclick = () => { if (confirm(`أشيل مفتاح ${title}؟`)) send(d, 'key', { name, key: '' }, `شيلت مفتاح ${title}`); }; x.append(d); }
+        f.append(x); r.after(f); i.focus();
+      };
+      r.append(el('div', 'st-icon', icon), l, b); box.append(r);
+    }
+    box.append(el('div', 'st-group', 'الإيميلات'));
+    for (const m of info.mails || []) {
+      const r = el('div', 'st'), l = el('div', 'st-label ltr', m.user), d = el('button', 'mini danger', 'شيله');
+      d.onclick = () => { if (confirm(`أشيل ${m.user} من عندي؟ (الإيميل نفسه مش هيتأثر)`)) send(d, 'unmail', { user: m.user }, 'شيلته'); };
+      r.append(el('div', 'st-icon', '📩'), l, d); box.append(r);
+    }
+    const u = field('الإيميل'), p = field('الباسورد', true), h = field('سيرفر IMAP (لو مش عارفه سيبه فاضي)');
+    const gm = () => /@(gmail|googlemail)\./i.test(u.value); const paint = () => { h.classList.toggle('hidden', gm() || !u.value.includes('@')); p.placeholder = gm() ? 'App Password (١٦ حرف)' : 'الباسورد'; help.classList.toggle('hidden', !gm()); };
+    const help = link('منين أجيب App Password؟', 'https://myaccount.google.com/apppasswords');
+    u.oninput = paint; const f = form([u, p, h], 'ضيف الإيميل', (btn) => send(btn, 'mail', { user: u.value, pass: p.value, host: gm() ? '' : h.value }, 'الإيميل اتوصل')); f.append(help); paint();
+    box.append(f, el('div', 'ls-foot', 'كل ده بيتحفظ على الجهاز ده بس'));
   }
 
   // ---------------- the screen card: what's in front + open windows ----------------
@@ -664,14 +863,14 @@
   }
   screenCard.querySelectorAll('[data-sc]').forEach((b) => (b.onclick = () => busy(b, async () => {
     const c = b.dataset.sc;
-    if (c === 'look') { thinking(); say([await api.screen('look')]); return; }
+    if (c === 'look') { const w = thinking(DOING.screen_summary); done(w, await api.screen('look')); return; }
     if (c === 'close' && scState?.target && !confirm(`تقفل "${scState.target.title.slice(0, 40)}"؟`)) return;
     await refreshScreen(c === 'max' ? 'max' : c, c === 'minall' ? 0 : scState?.target?.hwnd);
   })));
   $('sc-ask').onsubmit = async (e) => {
     e.preventDefault();
     const q = $('sc-q').value.trim(); if (!q) return;
-    $('sc-q').value = ''; thinking(); say([await api.screen('look', 0, q)]);
+    $('sc-q').value = ''; const w = thinking(DOING.screen_summary); done(w, await api.screen('look', 0, q));
   };
 
   // ---------------- mini music player (headphones / 🎧) ----------------
@@ -680,18 +879,18 @@
     pl = st; plAt = performance.now();
     const ok = st.state === 'ok';
     player.classList.toggle('off', !ok && st.state !== 'idle');
-    $('np-connect').classList.toggle('hidden', st.state !== 'disconnected');
-    $('np-title').textContent = ok ? st.title
-      : st.state === 'disconnected' ? 'سبوتيفاي مش متوصل'
-      : st.state === 'noid' ? 'حط spotify.clientId في config.json'
-      : st.state === 'idle' ? 'مفيش حاجة شغالة' : 'سبوتيفاي';
-    $('np-artist').textContent = ok ? st.artist : st.state === 'idle' ? 'دوس ▶ أو اكتب اسم أغنية تحت' : '';
+    const none = st.state === 'disconnected' || st.state === 'noid'; // nowhere to play from yet
+    $('np-connect').classList.toggle('hidden', !none);
+    $('np-connect').textContent = st.state === 'noid' ? '🔑 ظبط المزيكا' : '🔗 وصّل سبوتيفاي'; $('np-connect').dataset.to = st.state;
+    $('np-title').textContent = ok ? st.title : none ? 'المزيكا لسه مش متوصلة' : st.state === 'idle' ? yx('تحب تسمع إيه؟', 'تحبي تسمعي إيه؟') : 'المزيكا مش بترد';
+    $('np-artist').textContent = ok ? st.artist : none ? 'سبوتيفاي أو يوتيوب، واحد كفاية' : st.state === 'idle' ? `${yx('اكتب', 'اكتبي')} اسم أغنية تحت${st.from?.length ? ` · ${st.from.join(' و')}` : ''}` : '';
     $('np-art').src = (ok && st.art) || '';
     $('np-toggle').textContent = ok && st.playing ? '⏸' : '▶';
     if (st.volume != null && !dragVol) { $('np-range').value = st.volume; $('np-volnum').textContent = st.volume; }
     $('np-mute').textContent = st.volume === 0 ? '🔇' : '🔊';
     $('np-vol').style.opacity = ok && st.canVolume === false ? 0.35 : '';
     $('np-msg').textContent = st.error || '';
+    const ad = $('np-ad'); ad.classList.toggle('hidden', !(ok && st.ad)); ad.disabled = !st.canSkip; ad.textContent = st.canSkip ? '⏩ تخطّي الإعلان' : 'إعلان من يوتيوب، لسه مينفعش يتخطّى';
     $('np-shuffle').classList.toggle('on', Boolean(ok && st.shuffle));
     $('np-repeat').classList.toggle('on', Boolean(ok && st.repeat && st.repeat !== 'off'));
     $('np-repeat').classList.toggle('one', ok && st.repeat === 'track');
@@ -785,6 +984,7 @@
   }));
   $('np-shuffle').onclick = () => playerCmd('shuffle', !pl?.shuffle);
   $('np-repeat').onclick = () => playerCmd('repeat');
+  $('np-ad').onclick = () => playerCmd('skipad');
   async function playerCmd(cmd, value) {
     $('np-msg').textContent = '';
     if (cmd === 'toggle' && pl?.state === 'ok') { pl.playing = !pl.playing; $('np-toggle').textContent = pl.playing ? '⏸' : '▶'; } // instant feedback
@@ -792,6 +992,7 @@
   }
   function openPlayer() {
     bob.ducked = false;
+    const card = CARDS.find((c) => !isHidden(c)); if (card) toggleCard(card); // the two together don't fit the screen
     player.classList.remove('hidden');
     playerCmd();
     clearInterval(plTimer);
@@ -817,7 +1018,8 @@
     $('np-title').textContent = `بدوّر على "${q}"...`;
     playerCmd('play', q);
   };
-  $('np-connect').onclick = () => { $('np-msg').textContent = 'كمّل تسجيل الدخول في المتصفح...'; playerCmd('connect'); };
+  $('np-connect').onclick = () => {
+    if ($('np-connect').dataset.to === 'noid') { closePlayer(); openSettings('accounts'); return; } $('np-msg').textContent = 'كمّل تسجيل الدخول في المتصفح...'; playerCmd('connect'); };
   function tickProgress(now) {
     if (isHidden(player) || pl?.state !== 'ok' || !pl.duration) return;
     const p = Math.min(pl.duration, pl.progress + (pl.playing ? now - plAt : 0));
@@ -1165,7 +1367,6 @@
 
   // ---- dictation: record until the hotkey is pressed again, then main turns it into text and types it ----
   const D = { rec: null, chunks: [], timer: null };
-  const keyName = (k) => String(k || '').replace(/Control/g, 'Ctrl');
   async function dictStart(mode, hotkey) {
     if (D.rec) return;
     stopReading();
@@ -1202,8 +1403,8 @@
     proc.disconnect(); stream.getTracks().forEach((t) => t.stop()); ac.close(); V.level = 0;
     const secs = D.chunks.reduce((a, c) => a + c.length, 0) / 16000;
     if (secs < 0.6) { api.dictateCancel(); pages = []; render(); return; }
-    thinking();
-    await api.dictated(wavB64(D.chunks));
+    const w = thinking(yx('✍️ بكتب اللي قلته', '✍️ بكتب اللي قلتيه'));
+    await api.dictated(wavB64(D.chunks)); done(w, null);
     D.chunks = [];
   }
   api.on('bob:dictate', ({ on, mode, hotkey }) => (on ? dictStart(mode, hotkey) : dictStop()));
@@ -1231,14 +1432,14 @@
     $('talk').classList.toggle('hidden', !on || !V.log.length); // only during the call; after it, the menu goes back to normal
     const female = cfg.persona?.female;
     const st = {
-      off: [`اتكلم مع ${NAME}`, cfg.owner?.female ? `دوسي على المايك أو اضغطي مطوّل على ${NAME}` : `دوس على المايك أو اضغط مطوّل على ${NAME}`],
+      off: [`اتكلم مع ${NAME}`, cfg.owner?.female ? quiet.reason ? 'مش هقاطعك، والرسايل هتستناكي' : 'دوسي على المايك واتكلمي' : quiet.reason ? 'مش هقاطعك، والرسايل هتستناك' : 'دوس على المايك واتكلم'],
       connecting: ['⏳ بوصل...', 'ثانية واحدة'],
       listening: ['🎙️ بسمعك...', cfg.owner?.female ? 'اتكلمي عادي، ودوسي على المايك لما تخلصي' : 'اتكلم عادي، ودوس على المايك لما تخلص'],
       thinking: [`${TOOL_LABEL[V.tool] || '🤔 بفكر'}...`, ''],
       speaking: [female ? '🗣️ بتتكلم' : '🗣️ بيتكلم', cfg.owner?.female ? 'اتكلمي فوق الكلام لو عايزة تقاطعي' : 'اتكلم فوق الكلام لو عايز تقاطع'],
     }[V.state] || ['', ''];
     $('talk-title').textContent = st[0]; $('talk-hint').textContent = st[1];
-    $('mic-btn').title = on ? 'خلاص (اقفل المكالمة)' : 'كلّمني بالصوت (Ctrl+Shift+Space)';
+    $('mic-btn').title = on ? 'خلاص (اقفل المكالمة)' : `كلّمني بالصوت (${keyName(hot.voice)})`;
     const box = $('talk-log'); box.textContent = '';
     for (const m of V.log.slice(-4)) box.append(el('div', `msg ${m.who}`, m.text.trim() || '...')); // just the last exchange or two
     box.scrollTop = box.scrollHeight;
@@ -1269,7 +1470,7 @@
   const TOOL_LABEL = { football: '⚽ بجيب الماتشات', news: '📰 بقرا الأخبار', emails: '📩 ببص على الإيميلات', prices: '💵 بشوف الأسعار', play_music: '🎧 بشغّل', pause_music: '⏸️', next_track: '⏭️', focus: '🍅', note: '📝', free_games: '🎮 بدوّر', weekly: '📅', subscriptions: '💳', gaming_mode: '🕹️' };
 
   // ---------------- events from main ----------------
-  api.on('bob:say', ({ pages: p, mood, speak, speakText }) => { say(p, { mood }); if (speak) readAloud(pages); else if (speakText) readAloud(pages, speakText); });
+  api.on('bob:say', ({ pages: p, mood, speak, speakText, notice, keep }) => { say(p, { mood, notice, keep }); if (speak) readAloud(pages); else if (speakText) readAloud(pages, speakText); });
   // ---------------- games ----------------
   const outOf = () => ({ typing: performance.now() - (bob.typedAt || -9e3) < 650 });
   function sfx(name) { // tiny synthesized sounds, at Bob's own volume
@@ -1355,7 +1556,7 @@
   api.on('bob:cursor', (c) => { cursor = c; hover(c.x, c.y); });
   api.on('bob:drink', () => { bob.ducked = false; bob.drinkUntil = performance.now() + 4500; bob.waterUntil = 0; });
   api.on('bob:typing', () => { if (!house.on && !games.active) { bob.typedAt = performance.now(); bob.taps = (bob.taps || 0) + 1; } });
-  api.on('bob:game', openGame);
+  api.on('bob:game', (id) => (id === 'accounts' ? openSettings('accounts') : openGame(id)));
   api.on('bob:match', (m) => { bob.match = m; if (m) { bob.mode = 'sit'; } });
   api.on('bob:music', (np) => {
     const was = bob.music;
@@ -1762,6 +1963,7 @@
     ctx.fillText(G.emoji, cx + 22 + dx, topY + 4 + dy - pop * 6); ctx.restore();
   }
   function overhead(now, topY, cx) {
+    if (!bob.focus && !quiet.reason && V.state === 'off' && isHidden(bubble) && isHidden(panel) && unread()) pill(`💬 ${unread().toLocaleString('ar-EG')}`, cx, topY - 30);
     drawGesture(now, topY, cx);
     if (V.state !== 'off') {
       const y = topY - (bob.focus ? 58 : 30);
@@ -1787,7 +1989,7 @@
       if (isHidden(e)) continue;
       e.style.visibility = bob.sink > 0.3 ? 'hidden' : 'visible'; // waits until he's back up
       if (e === bubble) $('bubble-text').style.setProperty('--maxh', `${Math.max(90, H - bottom - 110)}px`);
-      if (CARDS.includes(e)) e.style.setProperty('--maxh', `${Math.max(120, Math.min(340, H - bottom - 80))}px`);
+      if (CARDS.includes(e)) e.style.setProperty('--maxh', `${Math.max(120, Math.min(460, H - bottom - 80))}px`);
       const w = e.offsetWidth;
       const left = Math.max(8, Math.min(W - w - 8, center - w / 2));
       e.style.left = `${left}px`;

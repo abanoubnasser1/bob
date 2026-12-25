@@ -99,7 +99,7 @@ async function playIndex(i) {
     await spotify.playUri(it.uri || `spotify:track:${it.id}`);
   } else {
     await spotify.pauseQuiet().catch(() => {});
-    embed.source = it.source; embed.progress = 0; embed.duration = it.duration || 0; embed.at = Date.now(); embed.playing = true;
+    embed.source = it.source; embed.progress = 0; embed.ad = embed.canSkip = false; embed.duration = it.duration || 0; embed.at = Date.now(); embed.playing = true;
     ctl({ cmd: 'load', item: it, url: await mediaUrl(), volume: duckSt.on ? Math.min(DUCK, embed.volume) : embed.volume });
   }
   if (duckSt.on) setTimeout(applyDuck, 1500);
@@ -162,15 +162,20 @@ function matchScore(query, it) {
   const have = norm(`${it.title} ${it.artist}`);
   return want.filter((w) => have.includes(w)).length / want.length;
 }
-const usable = (s) => (s === 'spotify' ? spotify.connected() : SOURCES[s].configured());
+// Spotify can be connected and still refuse to play (no Premium, no app open): then the others take over for a while
+let spOff = 0;
+const usable = (s) => (s === 'spotify' ? spotify.connected() && Date.now() > spOff : SOURCES[s].configured());
+const others = () => ['youtube', 'soundcloud'].filter(usable);
+const NOTHING = 'اكتب اسم أغنية تحت وأنا أشغلهالك';
 
 // "play X". With a source: that site. Without one: Spotify first, then YouTube, then SoundCloud — the first
 // one that really has it (title/artist match). Spotify playlists / "play artist" requests keep the old behaviour.
-async function play(query, source) {
+async function play(query, source, skipSource) {
   const linked = query ? await fromLink(query) : null;
   if (linked) { q.items = [linked]; q.name = null; q.repeat = 'off'; await playIndex(0); return label(linked) + via(linked); }
   if (!query) { // resume whatever was on
     if (onEmbed()) { ctl({ cmd: 'play' }); embed.playing = true; return label(current()) + via(current()); }
+    if (!usable('spotify') && others().length) throw new Error(NOTHING);
     const r = await spotify.play(''); if (duckSt.on) setTimeout(applyDuck, 1500); return r;
   }
   if (source && SOURCES[source]) {
@@ -179,18 +184,21 @@ async function play(query, source) {
     q.items = [it]; q.name = null; await playIndex(0);
     return label(it) + via(it);
   }
-  if (/playlist|بلاي ?ليست|قايمة/i.test(query) && spotify.connected()) { stopQueue(); const r = await spotify.play(query); if (duckSt.on) setTimeout(applyDuck, 1500); return r; }
+  if (/playlist|بلاي ?ليست|قايمة/i.test(query) && usable('spotify')) { stopQueue(); const r = await spotify.play(query); if (duckSt.on) setTimeout(applyDuck, 1500); return r; }
   let best = null;
   for (const s of ['spotify', 'youtube', 'soundcloud']) {
-    if (!usable(s)) continue;
+    if (!usable(s) || s === skipSource) continue;
     const res = await SOURCES[s].search(query, 5).catch(() => []);
     for (const it of res) { const sc = matchScore(query, it); if (!best || sc > best.sc + 0.01) best = { it, sc }; }
     if (best && best.sc >= 0.75) break; // found it here, no need to look further
   }
-  if (!best) throw new Error(['spotify', 'youtube', 'soundcloud'].some(usable) ? `ملقتش "${query}" في أي حتة` : 'وصّل سبوتيفاي أو حط مفتاح يوتيوب/ساوند كلاود في config.json الأول');
+  if (!best) throw new Error(['spotify', 'youtube', 'soundcloud'].some(usable) ? `ملقتش "${query}" في أي حتة` : 'المزيكا لسه مش متوصلة - وصّل سبوتيفاي أو حط مفتاح يوتيوب من الإعدادات');
   const it = best.it;
   q.items = [it]; q.name = null; q.repeat = 'off';
-  await playIndex(0);
+  try { await playIndex(0); } catch (e) {
+    if (it.source !== 'spotify' || !others().length) throw e;
+    spOff = Date.now() + 30 * 60e3; stopQueue(); return play(query, null, 'spotify'); // the same song from somewhere else
+  }
   return label(it) + via(it);
 }
 
@@ -213,30 +221,38 @@ async function mix(mood, searches) {
   }
   if (!items.length) throw new Error(`ملقتش حاجة مناسبة لـ"${mood}"`);
   q.shuffle = false; q.repeat = 'context'; q.items = order(items.slice(0, 24)); q.name = mood;
-  const first = await playIndex(0);
+  let first;
+  try { first = await playIndex(0); } catch (e) {
+    const rest = q.items.filter((x) => x.source !== 'spotify');
+    if (current()?.source !== 'spotify' || !rest.length) throw e;
+    spOff = Date.now() + 30 * 60e3; q.items = rest; first = await playIndex(0);
+  }
   const mixOf = [...new Set(q.items.map((i) => NAMES[i.source]))];
   return { text: `عملتلك ميكس "${mood}" (${q.items.length} أغنية من ${mixOf.join(' و')}): ${label(first)}`, items: q.items };
 }
 
 async function toggle() {
   if (onEmbed()) { ctl({ cmd: 'toggle' }); embed.playing = !embed.playing; return; }
+  if (!usable('spotify') && others().length) throw new Error(NOTHING);
   return spotify.toggle();
 }
 async function pause() {
   if (onEmbed()) { ctl({ cmd: 'pause' }); embed.playing = false; return null; }
   return spotify.pause();
 }
-async function next() { if (q.items.length) { if (!(await advance(1))) throw new Error('خلصت القايمة'); return; } return spotify.next(); }
+async function next() { if (q.items.length) { if (!(await advance(1))) throw new Error('خلصت القايمة'); return; } if (!usable('spotify') && others().length) throw new Error(NOTHING); return spotify.next(); }
 async function previous() {
   if (q.items.length) {
     if (onEmbed() && embed.progress > 4000) { ctl({ cmd: 'seek', value: 0 }); return; }
     return advance(-1);
   }
+  if (!usable('spotify') && others().length) throw new Error(NOTHING);
   return spotify.previous();
 }
 async function volume(v) {
   duckSt.on = false; duckSt.embed = null; duckSt.spotify = null; // you set the volume yourself -> keep it
   if (onEmbed()) { embed.volume = Math.max(0, Math.min(100, Math.round(v))); ctl({ cmd: 'volume', value: embed.volume }); return; }
+  if (!usable('spotify') && others().length) { embed.volume = Math.max(0, Math.min(100, Math.round(v))); return; } // for the next song
   return spotify.volume(v);
 }
 async function shuffle(on) {
@@ -250,15 +266,21 @@ async function repeat(mode) {
 }
 async function skip(n) { if (q.items.length) return playIndex(Math.min(q.items.length - 1, q.index + Math.max(1, n))); return spotify.skip(n); }
 
+// an ad got through: press YouTube's own skip button (it only shows when YouTube allows it)
+async function skipAd() { if (onEmbed() && embed.canSkip) { ctl({ cmd: 'skipad' }); embed.canSkip = false; } }
+
 // what the mini player shows (same shape as spotify.status())
 async function status() {
   const it = current();
   if (it && it.source !== 'spotify') {
     const progress = Math.min(embed.duration || Infinity, embed.progress + (embed.playing ? Date.now() - embed.at : 0));
     return { state: 'ok', playing: embed.playing, title: it.title, artist: it.artist, art: it.art, progress, duration: embed.duration || it.duration || 0,
-      volume: embed.volume, canVolume: true, device: NAMES[it.source], shuffle: q.shuffle, repeat: q.repeat, id: `${it.source}:${it.id}`, album: '', source: it.source, list: q.name };
+      volume: embed.volume, canVolume: true, device: NAMES[it.source], shuffle: q.shuffle, repeat: q.repeat, id: `${it.source}:${it.id}`, album: '', source: it.source, list: q.name, ad: Boolean(embed.ad), canSkip: Boolean(embed.canSkip) };
   }
-  const st = await spotify.status();
+  const st = await spotify.status().catch((e) => ({ state: 'error', error: e.message }));
+  // Spotify isn't there (or says no): the player still works from the other places
+  const from = others().map((s) => NAMES[s]);
+  if (from.length && st.state !== 'ok' && (!usable('spotify') || st.state !== 'idle')) return { state: 'idle', volume: embed.volume, canVolume: true, source: others()[0], from };
   return q.items.length ? { ...st, shuffle: q.shuffle, repeat: q.repeat, source: 'spotify', list: q.name } : { ...st, source: 'spotify' };
 }
 async function queue() {
@@ -281,7 +303,7 @@ async function nowItem() {
 // state from the little screen (renderer): progress, play/pause, song ended
 function onEmbedState(m) {
   if (!onEmbed()) return;
-  if (m.type === 'state' && m.source === current().source) { embed.playing = m.playing; embed.progress = m.progress; embed.ad = Boolean(m.ad); embed.duration = m.duration || embed.duration; embed.at = Date.now(); }
+  if (m.type === 'state' && m.source === current().source) { embed.playing = m.playing; embed.progress = m.progress; embed.ad = Boolean(m.ad); embed.canSkip = Boolean(m.canSkip); embed.duration = m.duration || embed.duration; embed.at = Date.now(); }
   if (m.type === 'ended' || m.type === 'error') advance(1).catch(() => {});
 }
 // a Spotify song inside a mixed queue: when Spotify finishes it (or moves on by itself), play the next item
@@ -372,4 +394,4 @@ const playlists = {
   },
 };
 
-module.exports = { sources, hold, clip, resume, duck, stop: async () => stopQueue(), init: (fn) => { send = fn; }, mediaUrl, search, play, mix, pause, toggle, next, previous, volume, shuffle, repeat, skip, status, queue, nowPlaying, onEmbedState, playlists, NAMES };
+module.exports = { sources, hold, clip, resume, duck, stop: async () => stopQueue(), init: (fn) => { send = fn; }, mediaUrl, search, play, mix, pause, toggle, next, previous, volume, shuffle, repeat, skip, skipAd, status, queue, nowPlaying, onEmbedState, playlists, NAMES };

@@ -1,6 +1,6 @@
 {
   "name": "bob",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Bob & Noga - pixel-art desktop assistant",
   "main": "src/main/index.js",
   "private": true,
